@@ -439,7 +439,7 @@ class CaptureService : Service() {
                         else -> "kein Zeiger (weiß)"
                     }
                     Diag.log(this, "Messzeile y=$lineY ±$band: $why, weiße Pixel=$wCnt, Balken auto=${barFound}")
-                    Diag.snap(this, frameBitmap(img), "nichts-erkannt")
+                    Diag.snap(this, frameBitmap(img), "nichts-erkannt"); Reporter.sendSoon(this)
                 }
                 return
             }
@@ -560,6 +560,7 @@ class CaptureService : Service() {
         }
         e.apply()
         Diag.log(this, info)
+        Reporter.sendSoon(this)
         flash(if (hit) "x4 getroffen ✓" else "Daneben – passe Vorlauf an (${leadMs} ms)", if (hit) Ui.GREEN else Ui.PINK, 2200)
         Handler(Looper.getMainLooper()).post { updStatus() }
     }
@@ -594,7 +595,7 @@ class CaptureService : Service() {
     }
 
     override fun onDestroy() {
-        Diag.log(this, "Dienst beendet")
+        Diag.log(this, "Dienst beendet"); Reporter.sendSoon(this, 0)
         views.forEach { runCatching { wm.removeView(it) } }
         vd?.release(); reader?.close(); mp?.stop(); worker.quitSafely()
         super.onDestroy()

@@ -24,6 +24,7 @@ class MainActivity : Activity() {
     override fun onCreate(s: Bundle?) {
         super.onCreate(s)
         Diag.installCrashHandler(this)
+        Reporter.sendSoon(this, 2000)   // z. B. Absturz vom letzten Mal
         window.statusBarColor = Ui.BG; window.navigationBarColor = Ui.BG
         if (android.os.Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf("android.permission.POST_NOTIFICATIONS"), 1)
 
@@ -81,6 +82,14 @@ class MainActivity : Activity() {
         root.addView(card("Fehler-Protokoll") { c ->
             val n = Diag.dir(this).listFiles()?.count { it.name.endsWith(".jpg") } ?: 0
             c.addView(label("Speichert, was die App sieht und woran es scheitert ($n Bilder).", 13f, Ui.MUTED))
+            c.addView(LinearLayout(this).apply {
+                gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(10), 0, 0)
+                addView(label("Automatisch an den Entwickler senden\n(wird nach 2 Tagen gelöscht)", 13f, Ui.TEXT), LinearLayout.LayoutParams(0, -2, 1f))
+                addView(android.widget.Switch(this@MainActivity).apply {
+                    isChecked = Reporter.enabled(this@MainActivity)
+                    setOnCheckedChangeListener { _, on -> Reporter.setEnabled(this@MainActivity, on); if (on) Reporter.sendSoon(this@MainActivity, 0) }
+                })
+            })
             c.addView(LinearLayout(this).apply {
                 setPadding(0, dp(10), 0, 0)
                 addView(pill("Teilen", Ui.round(Ui.BLUE, dp(14).toFloat())) { share() }, LinearLayout.LayoutParams(0, -2, 1f))
