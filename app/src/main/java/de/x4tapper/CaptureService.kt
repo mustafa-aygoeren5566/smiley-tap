@@ -99,19 +99,52 @@ class CaptureService : Service() {
 
     private lateinit var bubble: TextView
 
-    fun updStatus() {
-        if (!::status.isInitialized) return
-        val btn = SystemClock.uptimeMillis() - btnSeen < 3000
-        val half = learnedHalf()
-        fun chip(ok: Boolean, t: String) = (if (ok) "●" else "○") + " " + t
-        status.text = buildString {
-            append(chip(barFound, "Balken")); append("   ")
-            append(chip(btn, "Knopf")); append("   ")
-            append(if (half > 0) chip(true, "Takt") else if (armed) "◌ lerne" else chip(false, "Takt"))
-            val hit = prefs.getInt("hit", 0); val miss = prefs.getInt("miss", 0)
-            if (hit + miss > 0) append("\nx4-Treffer  $hit / ${hit + miss}")
+    // ── Statusleiste oben: sagt in Worten, was gerade passiert
+    private var banner: TextView? = null
+    @Volatile private var flashText = ""; @Volatile private var flashColor = 0; @Volatile private var flashUntil = 0L
+    @Volatile private var fieldSeenAt = 0L; @Volatile private var pointerSeenAt = 0L
+    private var lastStatusPost = 0L
+
+    fun flash(t: String, color: Int, ms: Long = 1500) {
+        flashText = t; flashColor = color; flashUntil = SystemClock.uptimeMillis() + ms
+        Handler(Looper.getMainLooper()).post { updStatus() }
+    }
+
+    private fun phase(): Pair<String, Int> {
+        val now = SystemClock.uptimeMillis()
+        if (now < flashUntil) return flashText to flashColor
+        if (!armed) return "Pausiert – tippe AN" to Ui.MUTED
+        if (TapService.inst == null) return "Bedienungshilfe ist aus!" to Ui.PINK
+        val field = now - fieldSeenAt < 1500; val pointer = now - pointerSeenAt < 1500
+        val btn = now - btnSeen < 3000
+        return when {
+            !field && !barFound -> "Suche Multiplikator…" to Ui.MUTED
+            !field -> "Multiplikator gefunden · richte Messlinie aus…" to Ui.GOLD
+            !btn -> "Suche Knopf „Kostenlos multiplizieren“…" to Ui.GOLD
+            !pointer -> "Warte auf Zeiger…" to Ui.GOLD
+            evalUntil > 0 -> "Gedrückt – prüfe Ergebnis…" to Ui.BLUE
+            learnedHalf() <= 0 -> "Lerne Takt des Zeigers…" to Ui.BLUE
+            else -> "Bereit · drücke bei x4" to Ui.GREEN
         }
-        status.setTextColor(if (barFound && btn) Ui.GREEN else Ui.MUTED)
+    }
+
+    fun updStatus() {
+        val (t, c) = phase()
+        banner?.let { b ->
+            if (b.text != t) b.text = t
+            b.background = Ui.round(Color.argb(235, 16, 18, 30), b.height / 2f + 1, (2 * resources.displayMetrics.density).toInt(), c)
+            b.setTextColor(if (c == Ui.MUTED) Ui.TEXT else c)
+        }
+        if (!::status.isInitialized) return
+        val hit = prefs.getInt("hit", 0); val miss = prefs.getInt("miss", 0)
+        status.text = if (hit + miss > 0) "x4-Treffer  $hit / ${hit + miss}" else "noch keine Tipps"
+        status.setTextColor(Ui.MUTED)
+    }
+
+    private fun postStatus() {
+        val now = SystemClock.uptimeMillis()
+        if (now - lastStatusPost < 250) return
+        lastStatusPost = now; Handler(Looper.getMainLooper()).post { updStatus() }
     }
 
     @SuppressLint("ClickableViewAccessibility", "SetTextI18n")
@@ -223,7 +256,16 @@ class CaptureService : Service() {
             }
             arrange()
             wm.addView(panel, pp); views += panel
-            snap(); paintBubble(); updStatus()
+            snap(); paintBubble()
+
+            banner = label("", 14f, TEXT, true).apply {
+                gravity = Gravity.CENTER; setPadding(dp(16), dp(8), dp(16), dp(8)); setShadowLayer(4f, 0f, 0f, Color.BLACK)
+            }
+            wm.addView(banner, lp(0, dp(34)).apply {
+                gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+                flags = flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+            }); views += banner!!
+            updStatus()
 
             // ── Ziel: dünner grüner Ring auf "Kostenlos multiplizieren" (per Texterkennung gesetzt)
             target = TextView(this@CaptureService).apply {
@@ -318,7 +360,7 @@ class CaptureService : Service() {
     private fun onFrame() {
         val img = reader?.acquireLatestImage() ?: return
         try {
-            if (!armed) return
+            if (!armed) { postStatus(); return }
             val now0 = SystemClock.uptimeMillis()
             if (!ocrBusy && now0 - lastOcr > 600) {
                 lastOcr = now0
@@ -363,6 +405,9 @@ class CaptureService : Service() {
             }
             val now = SystemClock.uptimeMillis()
             if (snapAfter in 1..now) { snapAfter = 0; Diag.snap(this, frameBitmap(img), "nach-tipp") }
+            if (bMin >= 0) fieldSeenAt = now
+            if (wCnt >= 10) pointerSeenAt = now
+            postStatus()
             if (wCnt < 10 || bMin < 0) {
                 hist.clear()
                 if (evalUntil > 0 && now > evalUntil) {   // Zeiger verschwunden: letzte bekannte Position werten
@@ -484,6 +529,7 @@ class CaptureService : Service() {
         }
         e.apply()
         Diag.log(this, info)
+        flash(if (hit) "x4 getroffen ✓" else "Daneben – passe Vorlauf an (${leadMs} ms)", if (hit) Ui.GREEN else Ui.PINK, 2200)
         Handler(Looper.getMainLooper()).post { updStatus() }
     }
 
@@ -492,6 +538,7 @@ class CaptureService : Service() {
         lastTap = SystemClock.uptimeMillis()
         if (ts == null) { Diag.log(this, "TIPP FEHLT: Bedienungshilfe 'Smiley Tap' ist aus"); return }
         ts.tap(tapX, tapY)
+        flash("Gedrückt!", Ui.BLUE, 900)
         Diag.log(this, "Tipp bei ${tapX.toInt()},${tapY.toInt()} – $info, Vorlauf ${leadMs} ms")
         snapAfter = lastTap + 300   // Bild kurz danach: wo ist der Zeiger stehen geblieben?
         tapDir = if (curV >= 0) 1f else -1f; tapSpeed = abs(curV)
