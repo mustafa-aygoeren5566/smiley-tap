@@ -547,8 +547,13 @@ class CaptureService : Service() {
         var info = "Ergebnis: ${if (hit) "x4 ✓" else "DANEBEN"} – Zeiger steht bei x=${stopX.toInt()}, Mitte ${center.toInt()}, Abstand ${errPx.toInt()} px"
         if (tapSpeed > 0.05f) {
             val errMs = errPx / tapSpeed
-            // auch bei Treffern leicht Richtung Mitte nachziehen, bei Fehlern stärker
-            val step = (errMs * if (hit) 0.3f else 0.7f).toDouble().coerceIn(-60.0, 60.0)
+            // idealer Vorlauf dieses Tipps = Vorlauf + Fehler; neuer Vorlauf = Median der letzten 7 → einzelne Ausreißer verstellen nichts
+            val key = if (tapDir > 0) "idealR" else "idealL"
+            val cur = if (tapDir > 0) leadR else leadL
+            val hist = (prefs.getString(key, "")!!.split(",").mapNotNull { it.toDoubleOrNull() } + (cur + errMs)).takeLast(7)
+            e.putString(key, hist.joinToString(","))
+            val med = hist.sorted()[hist.size / 2]
+            val step = (if (hist.size >= 3) med - cur else errMs * 0.5).coerceIn(-60.0, 60.0)
             if (abs(step) >= 1) {
                 if (tapDir > 0) leadR = (leadR + step).coerceIn(0.0, 500.0) else leadL = (leadL + step).coerceIn(0.0, 500.0)
                 leadMs = ((leadR + leadL) / 2).toLong()
