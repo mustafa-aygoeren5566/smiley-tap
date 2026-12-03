@@ -539,7 +539,8 @@ class CaptureService : Service() {
     // Wo ist der Zeiger stehen geblieben? Treffer zählen und Vorlauf nachstellen.
     private fun evaluate(stopX: Float) {
         val center = (tapMin + tapMax) / 2f
-        val hit = stopX >= tapMin && stopX <= tapMax
+        // nur die innere Hälfte des Feldes zählt sicher als x4 (am Rand wertet das Spiel oft schon x3)
+        val hit = abs(stopX - center) <= (tapMax - tapMin) * 0.2f
         val e = prefs.edit()
         if (hit) e.putInt("hit2", prefs.getInt("hit2", 0) + 1) else e.putInt("miss2", prefs.getInt("miss2", 0) + 1)
         // Abstand in Bewegungsrichtung: + = zu spät getippt (Zeiger schon drüber), − = zu früh
