@@ -128,8 +128,23 @@ class CaptureService : Service() {
         }
     }
 
+    // Beruhigung: neuer Zustand erst nach 0,8 s Stabilität, jeder Text bleibt mind. 1,5 s
+    private var shownText = ""; private var shownColor = 0; private var shownAt = 0L
+    private var candText = ""; private var candSince = 0L
+    private val mainH = Handler(Looper.getMainLooper())
+    private val recheck = Runnable { updStatus() }
+
     fun updStatus() {
-        val (t, c) = phase()
+        val now = SystemClock.uptimeMillis()
+        val (pt, pc) = phase()
+        if (pt != candText) { candText = pt; candSince = now }
+        val isFlash = now < flashUntil
+        if (pt != shownText && (isFlash || shownText.isEmpty() || (now - candSince >= 800 && now - shownAt >= 1500))) {
+            shownText = pt; shownColor = pc; shownAt = now
+        } else if (pt != shownText) {
+            mainH.removeCallbacks(recheck); mainH.postDelayed(recheck, 300)
+        }
+        val t = shownText; val c = shownColor
         banner?.let { b ->
             if (b.text != t) b.text = t
             b.background = Ui.round(Color.argb(235, 16, 18, 30), b.height / 2f + 1, (2 * resources.displayMetrics.density).toInt(), c)
