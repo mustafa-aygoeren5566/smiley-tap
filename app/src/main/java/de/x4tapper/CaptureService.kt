@@ -151,7 +151,49 @@ class CaptureService : Service() {
             card.addView(row)
             status = label("○ Balken   ○ Knopf", 12f, MUTED).apply { setPadding(dp(2), dp(6), 0, 0) }
             card.addView(status)
-            wm.addView(card, lp(dp(8), dp(40))); views += card
+
+            // Griffleiste: tippen = ein-/ausklappen, ziehen = verschieben (rastet am linken/rechten Rand ein)
+            val handle = label("◀", 16f, TEXT, true).apply {
+                gravity = Gravity.CENTER
+                background = round(Color.argb(225, 18, 20, 32), dp(14).toFloat(), dp(1), Color.argb(90, 120, 140, 255))
+                setPadding(dp(8), dp(14), dp(8), dp(14))
+            }
+            val panel = LinearLayout(this@CaptureService).apply { gravity = Gravity.CENTER_VERTICAL }
+            panel.addView(handle); panel.addView(card, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(4) })
+            val pp = lp(0, dp(40))
+            var px0 = 0f; var py0 = 0f; var sx = 0; var sy2 = 0; var moved = false
+            fun look() {
+                val open = card.visibility == View.VISIBLE
+                val right = pp.x > w / 2
+                handle.text = if (open == right) "▶" else "◀"
+                // eingeklappt: Farbe zeigt AN (grün) / AUS
+                handle.setTextColor(if (!open && armed) GREEN else TEXT)
+            }
+            handle.setOnTouchListener { _, e ->
+                when (e.action) {
+                    MotionEvent.ACTION_DOWN -> { px0 = e.rawX; py0 = e.rawY; sx = pp.x; sy2 = pp.y; moved = false }
+                    MotionEvent.ACTION_MOVE -> {
+                        if (abs(e.rawX - px0) + abs(e.rawY - py0) > dp(8)) moved = true
+                        if (moved) { pp.x = sx + (e.rawX - px0).toInt(); pp.y = sy2 + (e.rawY - py0).toInt(); wm.updateViewLayout(panel, pp) }
+                    }
+                    MotionEvent.ACTION_UP -> {
+                        if (!moved) card.visibility = if (card.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+                        panel.post {
+                            pp.x = if (pp.x + panel.width / 2 > w / 2) w - panel.width else 0   // an den Rand
+                            pp.y = pp.y.coerceIn(0, h - panel.height)
+                            // rechts: Griff außen rechts, Karte links davon
+                            panel.removeAllViews()
+                            if (pp.x > 0) { panel.addView(card); panel.addView(handle, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(4) }) }
+                            else { panel.addView(handle); panel.addView(card, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(4) }) }
+                            panel.post { if (pp.x > 0) pp.x = w - panel.width; wm.updateViewLayout(panel, pp) }
+                            wm.updateViewLayout(panel, pp); look()
+                        }
+                    }
+                }
+                true
+            }
+            tog.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> look() }
+            wm.addView(panel, pp); views += panel
 
             // Ziel: Ring auf dem Knopf "kostenlos multiplizieren" (wird per Texterkennung selbst gesetzt)
             target = label("◎", 34f, GREEN, true).apply { setPadding(dp(4), 0, dp(4), 0); setShadowLayer(8f, 0f, 0f, Color.BLACK) }
