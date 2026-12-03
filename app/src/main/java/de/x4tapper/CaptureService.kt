@@ -317,7 +317,9 @@ class CaptureService : Service() {
     private fun lead(dir: Int) = if (dir > 0) leadR else leadL
     @Volatile private var scheduled = false
     @Volatile private var armedAt = 0L
-    private val timer by lazy { Handler(worker.looper) }
+    // eigener Faden nur fürs Tippen: der Bild-Faden ist oft beschäftigt und würde den Tipp zufällig verzögern
+    private val tapThread by lazy { android.os.HandlerThread("tipp", android.os.Process.THREAD_PRIORITY_URGENT_DISPLAY).apply { start() } }
+    private val timer by lazy { Handler(tapThread.looper) }
 
     // halbe Pendelzeit, wenn der Takt sicher gelernt ist, sonst 0
     private fun learnedHalf(): Long = curModel?.let { if (rhythm.sure(it)) it.half.toLong() else 0 } ?: 0
@@ -488,10 +490,12 @@ class CaptureService : Service() {
                         val dir = m.dirOf(k); val spd = m.speed
                         val info = "Takt ${(m.half * 2).toInt()} ms (±${"%.1f".format(m.rms)} ms aus ${m.n} Durchgängen), " +
                             "Richtung ${if (dir > 0) "→" else "←"}, Mitte x=${center.toInt()}, Feld $bMin-$bMax"
+                        val target = at.toLong()
                         timer.postAtTime({
-                            if (armed) doTap(info, dir, spd)
+                            val late = SystemClock.uptimeMillis() - target
+                            if (armed) doTap("$info, Verspätung $late ms", dir, spd)
                             rhythm.clear(); hist.clear(); scheduled = false
-                        }, at.toLong())
+                        }, target)
                     }
                 }
                 return
