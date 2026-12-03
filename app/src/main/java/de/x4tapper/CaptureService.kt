@@ -97,7 +97,7 @@ class CaptureService : Service() {
     private var msView: TextView? = null
     private lateinit var status: TextView; private lateinit var tog: TextView
 
-    private lateinit var bubble: TextView
+    private lateinit var bubble: SmileyView
 
     // ── Statusleiste oben: sagt in Worten, was gerade passiert
     private var banner: TextView? = null
@@ -193,11 +193,8 @@ class CaptureService : Service() {
             }
 
             // ── Bedienfeld: Smiley-Knopf (tippen = auf/zu, ziehen = verschieben) + Inhalt
-            bubble = label("☺", 24f, BG, true).apply {
-                gravity = Gravity.CENTER
-                background = round(GOLD, dp(22).toFloat(), dp(3), Color.argb(255, 60, 64, 88))
-            }
-            fun paintBubble() { bubble.background = round(GOLD, dp(22).toFloat(), dp(3), if (armed) GREEN else Color.rgb(60, 64, 88)) }
+            bubble = SmileyView(this@CaptureService)
+            fun paintBubble() { bubble.armed = armed }
 
             val body = LinearLayout(this@CaptureService).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(10), 0, dp(4), 0) }
             val row = LinearLayout(this@CaptureService).apply { gravity = Gravity.CENTER_VERTICAL }
@@ -231,16 +228,18 @@ class CaptureService : Service() {
 
             val panel = LinearLayout(this@CaptureService).apply {
                 gravity = Gravity.CENTER_VERTICAL
-                background = round(glass, dp(28).toFloat(), dp(1), edge)
-                setPadding(dp(6), dp(6), dp(8), dp(6))
+                background = round(glass, dp(40).toFloat(), dp(1), edge)
+                setPadding(dp(5), dp(5), dp(5), dp(5))   // gleichmäßig → eingeklappt ein sauberer Kreis
             }
             val pp = lp(prefs.getInt("panelX", 0), prefs.getInt("panelY", dp(48)))
             fun arrange() {   // Smiley immer zur Bildschirmkante hin
                 panel.removeAllViews()
                 val right = pp.x > w / 2
-                if (right) { panel.addView(body); panel.addView(bubble, LinearLayout.LayoutParams(dp(44), dp(44))) }
-                else { panel.addView(bubble, LinearLayout.LayoutParams(dp(44), dp(44))); panel.addView(body) }
-                body.visibility = if (prefs.getBoolean("panelOpen", true)) View.VISIBLE else View.GONE
+                if (right) { panel.addView(body); panel.addView(bubble, LinearLayout.LayoutParams(dp(50), dp(50))) }
+                else { panel.addView(bubble, LinearLayout.LayoutParams(dp(50), dp(50))); panel.addView(body) }
+                val open = prefs.getBoolean("panelOpen", true)
+                body.visibility = if (open) View.VISIBLE else View.GONE
+                bubble.open = open; bubble.onRight = right
             }
             fun snap() = panel.post {
                 pp.x = if (pp.x + panel.width / 2 > w / 2) w - panel.width else 0
