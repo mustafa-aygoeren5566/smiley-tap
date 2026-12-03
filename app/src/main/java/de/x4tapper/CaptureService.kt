@@ -330,37 +330,50 @@ class CaptureService : Service() {
 
     // Sucht den Balken selbst: unterste Zeile, in der ein blaues Feld mit Grün links+rechts liegt.
     // Der Zeiger läuft an der Unterkante entlang → Griff knapp darüber setzen.
+    private fun isYellow(r: Int, g: Int, b: Int) = r > 200 && g > 150 && b < 110 && r - b > 120
+    private fun isPink(r: Int, g: Int, b: Int) = r > 200 && g < 130 && b > 70 && r - g > 90
+
+    // Prüft eine Bildzeile auf die Balken-Farbfolge GELB – GRÜN – BLAU – GRÜN – GELB.
+    // Gibt das blaue x4-Feld als (Start shl 16 or Ende) zurück, sonst -1.
+    private val segC = IntArray(64); private val segS = IntArray(64); private val segE = IntArray(64)
+    private fun barInRow(buf: java.nio.ByteBuffer, base: Int, ps: Int, W: Int): Int {
+        val minW = (W * 0.012f).toInt().coerceAtLeast(3)
+        var n = 0; var cur = 0; var start = 0
+        fun close(endX: Int) {
+            if (cur != 0 && endX - start >= minW) {
+                if (n > 0 && segC[n - 1] == cur) segE[n - 1] = endX       // gleiche Farbe über kleine Lücke: verbinden
+                else if (n < 64) { segC[n] = cur; segS[n] = start; segE[n] = endX; n++ }
+            }
+        }
+        for (x in 0 until W) {
+            val o = base + x * ps
+            val r = buf.get(o).toInt() and 255; val g = buf.get(o + 1).toInt() and 255; val b = buf.get(o + 2).toInt() and 255
+            val c = when { isWhite(r, g, b) -> 0; isBlue(r, g, b) -> 3; isGreen(r, g, b) -> 2; isYellow(r, g, b) -> 1; isPink(r, g, b) -> 4; else -> 0 }
+            if (c != cur) { close(x - 1); cur = c; start = x }
+        }
+        close(W - 1)
+        for (i in 0..n - 5) {
+            if (segC[i] == 1 && segC[i + 1] == 2 && segC[i + 2] == 3 && segC[i + 3] == 2 && segC[i + 4] == 1) {
+                val bw = segE[i + 2] - segS[i + 2]
+                val g1 = segE[i + 1] - segS[i + 1]; val g2 = segE[i + 3] - segS[i + 3]
+                // Felder ungefähr gleich breit und nicht riesig (sonst ist es kein Balken)
+                if (bw < W / 5 && g1 < W / 5 && g2 < W / 5 && g1 > bw / 3 && g2 > bw / 3)
+                    return (segS[i + 2] shl 16) or segE[i + 2]
+            }
+        }
+        return -1
+    }
+
     private fun autoLine(img: android.media.Image) {
         val pl = img.planes[0]; val buf = pl.buffer; val ps = pl.pixelStride
-        val W = img.width; val gap = W / 25
-        var low = -1
+        var low = -1; var rows = 0
         var y = (img.height * 0.08f).toInt()
         val end = (img.height * 0.92f).toInt()
-        val kind = ByteArray(W)              // 1 = blau, 2 = grün
         while (y < end) {
-            val base = y * pl.rowStride
-            for (x in 0 until W) {
-                val o = base + x * ps
-                val r = buf.get(o).toInt() and 255; val g = buf.get(o + 1).toInt() and 255; val b = buf.get(o + 2).toInt() and 255
-                kind[x] = when { isWhite(r, g, b) -> 0; isBlue(r, g, b) -> 1; isGreen(r, g, b) -> 2; else -> 0 }
-            }
-            var s = -1
-            for (x in 0..W) {
-                val on = x < W && kind[x].toInt() == 1
-                if (on && s < 0) s = x
-                if (!on && s >= 0) {
-                    val e = x - 1
-                    if (e - s in 15 until W / 4) {
-                        var gl = 0; var gr = 0
-                        for (k in (s - gap).coerceAtLeast(0) until s) if (kind[k].toInt() == 2) gl++
-                        for (k in e + 1..(e + gap).coerceAtMost(W - 1)) if (kind[k].toInt() == 2) gr++
-                        if (gl >= 3 && gr >= 3) low = y
-                    }
-                    s = -1
-                }
-            }
+            if (barInRow(buf, y * pl.rowStride, ps, img.width) >= 0) { low = y; rows++ }
             y += 4
         }
+        if (rows < 2) low = -1   // eine einzelne Zeile reicht nicht (Zufallstreffer)
         barFound = low >= 0
         Handler(Looper.getMainLooper()).post { updStatus() }
         if (low < 0) return
@@ -385,37 +398,29 @@ class CaptureService : Service() {
             val band = (img.height * 0.03f).toInt()
             val pl = img.planes[0]; val buf = pl.buffer; val ps = pl.pixelStride
             var wSum = 0L; var wCnt = 0
-            val blueCol = IntArray(img.width); val greenCol = IntArray(img.width)
+            var bMin = -1; var bMax = -1; var barRows = 0
+            val whiteCol = IntArray(img.width)
             var yy = (lineY - band).coerceAtLeast(0)
             while (yy < (lineY + band).coerceAtMost(img.height - 1)) {
                 val base = yy * pl.rowStride
                 for (x in 60 until img.width) {
                     val o = base + x * ps
                     val r = buf.get(o).toInt() and 255; val g = buf.get(o + 1).toInt() and 255; val bb = buf.get(o + 2).toInt() and 255
-                    if (isWhite(r, g, bb)) { wSum += x; wCnt++ }
-                    else if (isBlue(r, g, bb)) blueCol[x]++
-                    else if (isGreen(r, g, bb)) greenCol[x]++
+                    if (isWhite(r, g, bb)) whiteCol[x]++
+                }
+                // x4-Feld nur, wenn die ganze Farbfolge gelb-grün-blau-grün-gelb in der Zeile liegt
+                val f = barInRow(buf, base, ps, img.width)
+                if (f >= 0) {
+                    val s0 = f shr 16; val e0 = f and 0xFFFF
+                    bMin = if (bMin < 0) s0 else minOf(bMin, s0); bMax = maxOf(bMax, e0); barRows++
                 }
                 yy += 2
             }
-            // x4-Feld = Blau-Bereich mit grünem x3-Feld direkt links UND rechts
-            // (blauer Hintergrund am Rand hat kein Grün daneben und fällt raus)
-            val gap = img.width / 25
-            fun greenNear(a: Int, b: Int): Boolean {
-                var n = 0
-                for (x in a.coerceAtLeast(0)..b.coerceAtMost(img.width - 1)) if (greenCol[x] >= 2) n++
-                return n >= 3
-            }
-            var bMin = -1; var bMax = -1; var runS = -1
-            for (x in 0..img.width) {
-                val on = x < img.width && blueCol[x] >= 2
-                if (on && runS < 0) runS = x
-                if (!on && runS >= 0) {
-                    val e = x - 1
-                    if (e - runS > bMax - bMin && e - runS < img.width / 4 &&
-                        greenNear(runS - gap, runS - 1) && greenNear(e + 1, e + gap)) { bMin = runS; bMax = e }
-                    runS = -1
-                }
+            if (barRows < 2) bMin = -1
+            // Zeiger nur innerhalb des Balkens suchen (weiße Schrift drumherum zählt nicht)
+            if (bMin >= 0) {
+                val span = (bMax - bMin) * 4
+                for (x in (bMin - span).coerceAtLeast(0)..(bMax + span).coerceAtMost(img.width - 1)) { wSum += x.toLong() * whiteCol[x]; wCnt += whiteCol[x] }
             }
             val now = SystemClock.uptimeMillis()
             if (snapAfter in 1..now) { snapAfter = 0; Diag.snap(this, frameBitmap(img), "nach-tipp") }
@@ -548,6 +553,11 @@ class CaptureService : Service() {
     }
 
     private fun doTap(info: String) {
+        // Sperre: nur tippen, wenn "Kostenlos multiplizieren" gerade auf dem Bildschirm steht
+        if (SystemClock.uptimeMillis() - btnSeen > 2000) {
+            if (Diag.every("gesperrt", 10000)) Diag.log(this, "Tipp gesperrt – Knopf 'Kostenlos multiplizieren' nicht sichtbar ($info)")
+            return
+        }
         val ts = TapService.inst
         lastTap = SystemClock.uptimeMillis()
         if (ts == null) { Diag.log(this, "TIPP FEHLT: Bedienungshilfe 'Smiley Tap' ist aus"); return }
