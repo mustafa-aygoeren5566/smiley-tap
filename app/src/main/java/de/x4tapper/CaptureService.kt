@@ -64,6 +64,7 @@ class CaptureService : Service() {
         else { val r = android.util.DisplayMetrics(); @Suppress("DEPRECATION") getSystemService(WindowManager::class.java).defaultDisplay.getRealMetrics(r); w = r.widthPixels; h = r.heightPixels }
         lineY = prefs.getInt("lineY", h / 2)
         leadMs = prefs.getLong("leadMs", 70L)
+        leadR = prefs.getFloat("leadR", leadMs.toFloat()).toDouble(); leadL = prefs.getFloat("leadL", leadMs.toFloat()).toDouble()
         Diag.log(this, "Gemerkt: Griff y=$lineY, Vorlauf ${leadMs} ms, bisher x4 ${prefs.getInt("hit", 0)} / daneben ${prefs.getInt("miss", 0)}")
         val data: Intent = if (Build.VERSION.SDK_INT >= 33) i.getParcelableExtra("data", Intent::class.java)!! else @Suppress("DEPRECATION") i.getParcelableExtra("data")!!
         mp = getSystemService(MediaProjectionManager::class.java).getMediaProjection(i.getIntExtra("code", 0), data)
@@ -200,7 +201,7 @@ class CaptureService : Service() {
             val row = LinearLayout(this@CaptureService).apply { gravity = Gravity.CENTER_VERTICAL }
             val offBg = round(Color.rgb(52, 56, 80), dp(12).toFloat())
             tog = pill("AUS", offBg) {
-                armed = !armed; hist.clear(); crossings.clear(); prevT = 0; armedAt = SystemClock.uptimeMillis()
+                armed = !armed; hist.clear(); rhythm.clear(); curModel = null; prevT = 0; armedAt = SystemClock.uptimeMillis()
                 tog.text = if (armed) "AN" else "AUS"
                 tog.background = if (armed) gradient(GREEN, Color.rgb(20, 170, 120), dp(12).toFloat()) else round(Color.rgb(52, 56, 80), dp(12).toFloat())
                 // bei AN: Ziel klick-durchlässig, damit der Tipp den Knopf darunter trifft
@@ -216,7 +217,7 @@ class CaptureService : Service() {
             val seg = LinearLayout(this@CaptureService).apply { gravity = Gravity.CENTER_VERTICAL; background = round(Color.rgb(36, 40, 60), dp(12).toFloat()) }
             val ms = label("${leadMs} ms", 13f, TEXT, true).apply { gravity = Gravity.CENTER }
             msView = ms
-            fun adj(d: Long) { leadMs = (leadMs + d).coerceIn(0, 300); ms.text = "${leadMs} ms"; prefs.edit().putLong("leadMs", leadMs).apply(); Diag.log(this@CaptureService, "Vorlauf ${leadMs} ms") }
+            fun adj(d: Long) { leadMs = (leadMs + d).coerceIn(0, 300); leadR = (leadR + d).coerceIn(0.0, 300.0); leadL = (leadL + d).coerceIn(0.0, 300.0); ms.text = "${leadMs} ms"; prefs.edit().putLong("leadMs", leadMs).putFloat("leadR", leadR.toFloat()).putFloat("leadL", leadL.toFloat()).apply(); Diag.log(this@CaptureService, "Vorlauf ${leadMs} ms") }
             fun segBtn(t: String, d: Long) = label(t, 18f, MUTED, true).apply {
                 gravity = Gravity.CENTER; setPadding(dp(12), dp(4), dp(12), dp(6)); setOnClickListener { adj(d) }
             }
@@ -308,20 +309,18 @@ class CaptureService : Service() {
     private fun isWhite(r: Int, g: Int, b: Int) = r > 215 && g > 215 && b > 215
     private fun isBlue(r: Int, g: Int, b: Int) = b > 160 && b - r > 90 && g > 110 && b >= g - 30
 
-    private val crossings = ArrayDeque<Long>()   // Zeitpunkte der Mitten-Durchgänge
-    private var prevX = 0f; private var prevT = 0L
+    private val rhythm = Rhythm()
+    @Volatile private var curModel: Rhythm.Model? = null
+    private var prevX = 0f; private var prevT = 0L; private var prevFt = 0.0
+    // Vorlauf getrennt je Laufrichtung (→ / ←), gelernt aus den Ergebnissen
+    @Volatile private var leadR = 70.0; @Volatile private var leadL = 70.0
+    private fun lead(dir: Int) = if (dir > 0) leadR else leadL
     @Volatile private var scheduled = false
     @Volatile private var armedAt = 0L
     private val timer by lazy { Handler(worker.looper) }
 
-    // halbe Pendelzeit (Mitte → Mitte), wenn die Abstände gleichmäßig sind (±12 %), sonst 0
-    private fun learnedHalf(): Long {
-        if (crossings.size < 4) return 0
-        val d = crossings.zipWithNext { a, b -> b - a }
-        val avg = d.average()
-        if (avg < 80 || d.any { abs(it - avg) > avg * 0.12 }) return 0
-        return avg.toLong()
-    }
+    // halbe Pendelzeit, wenn der Takt sicher gelernt ist, sonst 0
+    private fun learnedHalf(): Long = curModel?.let { if (rhythm.sure(it)) it.half.toLong() else 0 } ?: 0
 
     private fun isGreen(r: Int, g: Int, b: Int) = g > 150 && g - r > 40 && g - b > 60
 
@@ -449,48 +448,59 @@ class CaptureService : Service() {
             val tol = (bMax - bMin) * 0.3f
             lastMin = bMin; lastMax = bMax
 
-            // Rhythmus lernen: Zeitpunkte merken, an denen der Zeiger die x4-Mitte kreuzt
-            if (prevT > 0 && now - prevT < 150 && mx != prevX && (prevX - center) * (mx - center) <= 0) {
-                val tc = prevT + ((center - prevX) / (mx - prevX) * (now - prevT)).toLong()
-                crossings.addLast(tc); while (crossings.size > 6) crossings.removeFirst()
-            }
-            if (prevT > 0 && now - prevT in 1..150) curV = curV * 0.5f + (mx - prevX) / (now - prevT) * 0.5f
+            // genaue Aufnahmezeit des Bildes (statt Auswertezeit) – spart 10–30 ms Schwankung
+            var ft = img.timestamp / 1e6
+            if (abs(ft - now) > 300) { ft = now.toDouble(); if (Diag.every("zeit", 60000)) Diag.log(this, "Bild-Zeitstempel unbrauchbar, nehme Auswertezeit") }
+            if (prevT > 0 && ft - prevFt in 1.0..150.0) curV = curV * 0.5f + ((mx - prevX) / (ft - prevFt)).toFloat() * 0.5f
             fieldOkAt = now
             if (evalUntil > 0) {
                 // nach dem Tipp: steht der Zeiger still?
                 evalStable = if (evalX >= 0 && abs(mx - evalX) < 3) evalStable + 1 else 0
                 evalX = mx
                 if (evalStable >= 2 || now > evalUntil) { evaluate(mx); evalUntil = 0 }
-                prevX = mx; prevT = now
+                prevX = mx; prevT = now; prevFt = ft
                 return
             }
-            prevX = mx; prevT = now
-            val half = learnedHalf()
-            if (half > 0) {
-                // Pendelzeit bekannt: nächste Mitte vorausberechnen und genau dann tippen
+            prevX = mx; prevT = now; prevFt = ft
+            rhythm.add(ft, mx.toDouble(), center.toDouble())
+            val m = rhythm.model()
+            curModel = m
+            if (m != null && rhythm.sure(m)) {
+                // Takt sicher: nächsten Mitten-Durchgang vorausberechnen, Vorlauf je Richtung abziehen
                 if (!scheduled && now - lastTap > 1200) {
-                    var next = crossings.last() + half
-                    while (next - leadMs <= now) next += half
-                    if (next - leadMs - now < 400) {
+                    var k = ((ft - m.t0) / m.half).toInt()
+                    var at: Double
+                    while (true) {
+                        at = m.timeOf(k) - lead(m.dirOf(k))
+                        if (at > now + 5) break
+                        k++
+                    }
+                    if (at - now < 400) {
                         scheduled = true
+                        val dir = m.dirOf(k); val spd = m.speed
+                        val info = "Takt ${(m.half * 2).toInt()} ms (±${"%.1f".format(m.rms)} ms aus ${m.n} Durchgängen), " +
+                            "Richtung ${if (dir > 0) "→" else "←"}, Mitte x=${center.toInt()}, Feld $bMin-$bMax"
                         timer.postAtTime({
-                            if (armed) doTap("Takt ${half * 2} ms, Mitte x=${center.toInt()}, Feld ${bMin}-${bMax}")
-                            crossings.clear(); hist.clear(); scheduled = false
-                        }, next - leadMs)
+                            if (armed) doTap(info, dir, spd)
+                            rhythm.clear(); hist.clear(); scheduled = false
+                        }, at.toLong())
                     }
                 }
                 return
             }
+            if (m != null && Diag.every("unsicher", 8000))
+                Diag.log(this, "Takt noch unsicher: ${(m.half * 2).toInt()} ms, Streuung ${"%.1f".format(m.rms)} ms (${m.n} Durchgänge)")
 
-            // noch nicht gelernt: Geschwindigkeit aus den letzten Bildern schätzen
+            // noch nicht gelernt: Geschwindigkeit aus den letzten Bildern schätzen (Notlösung nach 6 s)
             hist.addLast(now to mx); while (hist.size > 6) hist.removeFirst()
-            if (now - armedAt < 4000) return   // erst Rhythmus lernen, Schätzung nur als Notlösung
+            if (now - armedAt < 6000) return
             if (hist.size < 3 || now - lastTap < 1200 || scheduled) return
             val (t0, x0) = hist.first()
             val v = (mx - x0) / (now - t0).coerceAtLeast(1)   // px pro ms
-            val pred = mx + v * leadMs
+            val dirV = if (v >= 0) 1 else -1
+            val pred = mx + v * lead(dirV)
             if (abs(pred - center) < tol) {
-                doTap("Schätzung v=${"%.2f".format(v)} px/ms, Zeiger x=${mx.toInt()} → ${pred.toInt()}, Mitte ${center.toInt()}")
+                doTap("Schätzung v=${"%.2f".format(v)} px/ms, Zeiger x=${mx.toInt()} → ${pred.toInt()}, Mitte ${center.toInt()}", dirV, abs(v).toDouble())
                 hist.clear()
             }
         } finally { img.close() }
@@ -539,10 +549,12 @@ class CaptureService : Service() {
         if (tapSpeed > 0.05f) {
             val errMs = errPx / tapSpeed
             // auch bei Treffern leicht Richtung Mitte nachziehen, bei Fehlern stärker
-            val step = (errMs * if (hit) 0.3f else 0.7f).toLong().coerceIn(-60, 60)
-            if (step != 0L) {
-                leadMs = (leadMs + step).coerceIn(0, 300); e.putLong("leadMs", leadMs)
-                info += " → Vorlauf ${if (step > 0) "+" else ""}$step = ${leadMs} ms"
+            val step = (errMs * if (hit) 0.3f else 0.7f).toDouble().coerceIn(-60.0, 60.0)
+            if (abs(step) >= 1) {
+                if (tapDir > 0) leadR = (leadR + step).coerceIn(0.0, 300.0) else leadL = (leadL + step).coerceIn(0.0, 300.0)
+                leadMs = ((leadR + leadL) / 2).toLong()
+                e.putFloat("leadR", leadR.toFloat()).putFloat("leadL", leadL.toFloat()).putLong("leadMs", leadMs)
+                info += " → Vorlauf ${if (tapDir > 0) "→" else "←"} ${if (step > 0) "+" else ""}${step.toInt()} (→ ${leadR.toInt()} / ← ${leadL.toInt()} ms)"
                 Handler(Looper.getMainLooper()).post { msView?.text = "${leadMs} ms" }
             }
         }
@@ -552,7 +564,7 @@ class CaptureService : Service() {
         Handler(Looper.getMainLooper()).post { updStatus() }
     }
 
-    private fun doTap(info: String) {
+    private fun doTap(info: String, dir: Int, speed: Double) {
         // Sperre: nur tippen, wenn "Kostenlos multiplizieren" gerade auf dem Bildschirm steht
         if (SystemClock.uptimeMillis() - btnSeen > 2000) {
             if (Diag.every("gesperrt", 10000)) Diag.log(this, "Tipp gesperrt – Knopf 'Kostenlos multiplizieren' nicht sichtbar ($info)")
@@ -563,9 +575,9 @@ class CaptureService : Service() {
         if (ts == null) { Diag.log(this, "TIPP FEHLT: Bedienungshilfe 'Smiley Tap' ist aus"); return }
         ts.tap(tapX, tapY)
         flash("Gedrückt!", Ui.BLUE, 900)
-        Diag.log(this, "Tipp bei ${tapX.toInt()},${tapY.toInt()} – $info, Vorlauf ${leadMs} ms")
+        Diag.log(this, "Tipp bei ${tapX.toInt()},${tapY.toInt()} – $info, Vorlauf ${lead(dir).toInt()} ms")
         snapAfter = lastTap + 300   // Bild kurz danach: wo ist der Zeiger stehen geblieben?
-        tapDir = if (curV >= 0) 1f else -1f; tapSpeed = abs(curV)
+        tapDir = dir.toFloat(); tapSpeed = speed.toFloat()
         tapMin = lastMin; tapMax = lastMax
         evalX = -1f; evalStable = 0; evalUntil = lastTap + 900
     }
