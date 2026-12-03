@@ -64,8 +64,8 @@ class CaptureService : Service() {
         else { val r = android.util.DisplayMetrics(); @Suppress("DEPRECATION") getSystemService(WindowManager::class.java).defaultDisplay.getRealMetrics(r); w = r.widthPixels; h = r.heightPixels }
         lineY = prefs.getInt("lineY", h / 2)
         leadMs = prefs.getLong("leadMs", 70L)
-        leadR = prefs.getFloat("leadR", leadMs.toFloat()).toDouble(); leadL = prefs.getFloat("leadL", leadMs.toFloat()).toDouble()
-        Diag.log(this, "Gemerkt: Griff y=$lineY, Vorlauf ${leadMs} ms, bisher x4 ${prefs.getInt("hit", 0)} / daneben ${prefs.getInt("miss", 0)}")
+        leadR = prefs.getFloat("leadR2", 100f).toDouble(); leadL = prefs.getFloat("leadL2", 100f).toDouble(); leadMs = ((leadR + leadL) / 2).toLong()
+        Diag.log(this, "Gemerkt: Griff y=$lineY, Vorlauf ${leadMs} ms, bisher x4 ${prefs.getInt("hit2", 0)} / daneben ${prefs.getInt("miss2", 0)}")
         val data: Intent = if (Build.VERSION.SDK_INT >= 33) i.getParcelableExtra("data", Intent::class.java)!! else @Suppress("DEPRECATION") i.getParcelableExtra("data")!!
         mp = getSystemService(MediaProjectionManager::class.java).getMediaProjection(i.getIntExtra("code", 0), data)
         mp!!.registerCallback(object : MediaProjection.Callback() { override fun onStop() { stopSelf() } }, Handler(Looper.getMainLooper()))
@@ -121,7 +121,7 @@ class CaptureService : Service() {
         return when {
             !field && !barFound -> "Suche Multiplikator…" to Ui.MUTED
             !field -> "Multiplikator gefunden · richte Messlinie aus…" to Ui.GOLD
-            !btn -> "Suche Knopf „Kostenlos multiplizieren“…" to Ui.GOLD
+            !btn -> "Warte auf den Multiplikator-Knopf…" to Ui.GOLD
             !pointer -> "Warte auf Zeiger…" to Ui.GOLD
             evalUntil > 0 -> "Gedrückt – prüfe Ergebnis…" to Ui.BLUE
             learnedHalf() <= 0 -> "Lerne Takt des Zeigers…" to Ui.BLUE
@@ -152,7 +152,7 @@ class CaptureService : Service() {
             b.setTextColor(if (c == Ui.MUTED) Ui.TEXT else c)
         }
         if (!::status.isInitialized) return
-        val hit = prefs.getInt("hit", 0); val miss = prefs.getInt("miss", 0)
+        val hit = prefs.getInt("hit2", 0); val miss = prefs.getInt("miss2", 0)
         status.text = if (hit + miss > 0) "x4-Treffer  $hit / ${hit + miss}" else "noch keine Tipps"
         status.setTextColor(Ui.MUTED)
     }
@@ -186,7 +186,7 @@ class CaptureService : Service() {
                 }
                 true
             }
-            wm.addView(gripBig, gbp); views += gripBig
+            // Messleiste wird nicht mehr gebraucht: die App findet den Balken in jedem Bild selbst
             gripBig.post {
                 val loc = IntArray(2); gripBig.getLocationOnScreen(loc); offY = loc[1] - gbp.y
                 Diag.log(this@CaptureService, "Overlay-Versatz $offY px, Bildschirm ${w}x$h")
@@ -217,7 +217,7 @@ class CaptureService : Service() {
             val seg = LinearLayout(this@CaptureService).apply { gravity = Gravity.CENTER_VERTICAL; background = round(Color.rgb(36, 40, 60), dp(12).toFloat()) }
             val ms = label("${leadMs} ms", 13f, TEXT, true).apply { gravity = Gravity.CENTER }
             msView = ms
-            fun adj(d: Long) { leadMs = (leadMs + d).coerceIn(0, 300); leadR = (leadR + d).coerceIn(0.0, 300.0); leadL = (leadL + d).coerceIn(0.0, 300.0); ms.text = "${leadMs} ms"; prefs.edit().putLong("leadMs", leadMs).putFloat("leadR", leadR.toFloat()).putFloat("leadL", leadL.toFloat()).apply(); Diag.log(this@CaptureService, "Vorlauf ${leadMs} ms") }
+            fun adj(d: Long) { leadMs = (leadMs + d).coerceIn(0, 500); leadR = (leadR + d).coerceIn(0.0, 500.0); leadL = (leadL + d).coerceIn(0.0, 500.0); ms.text = "${leadMs} ms"; prefs.edit().putLong("leadMs", leadMs).putFloat("leadR2", leadR.toFloat()).putFloat("leadL2", leadL.toFloat()).apply(); Diag.log(this@CaptureService, "Vorlauf ${leadMs} ms") }
             fun segBtn(t: String, d: Long) = label(t, 18f, MUTED, true).apply {
                 gravity = Gravity.CENTER; setPadding(dp(12), dp(4), dp(12), dp(6)); setOnClickListener { adj(d) }
             }
@@ -324,6 +324,7 @@ class CaptureService : Service() {
 
     private fun isGreen(r: Int, g: Int, b: Int) = g > 150 && g - r > 40 && g - b > 60
 
+    @Volatile private var trackLow = -1; private var trackMiss = 0; private var lastFull = 0L
     @Volatile private var manualAt = 0L      // wann der Griff zuletzt von Hand gezogen wurde
     @Volatile var barFound = false
 
@@ -380,7 +381,6 @@ class CaptureService : Service() {
         if (abs(ny - lineY) < 4) return
         Diag.log(this, "Griff automatisch: y=$lineY → $ny")
         lineY = ny; prefs.edit().putInt("lineY", ny).apply()
-        Handler(Looper.getMainLooper()).post { placeGrip() }
     }
 
     private fun onFrame() {
@@ -388,38 +388,43 @@ class CaptureService : Service() {
         try {
             if (!armed) { postStatus(); return }
             val now0 = SystemClock.uptimeMillis()
-            if (!ocrBusy && now0 - lastOcr > 600) {
-                lastOcr = now0
-                if (now0 - manualAt > 8000 && now0 - fieldOkAt > 3000) autoLine(img)   // nur wenn die jetzige Höhe nichts sieht
-                runOcr(img)
-            }
-            // Band um die Griff-Höhe (Balken ist gebogen), jede 2. Zeile
-            val band = (img.height * 0.03f).toInt()
-            val pl = img.planes[0]; val buf = pl.buffer; val ps = pl.pixelStride
-            var wSum = 0L; var wCnt = 0
-            var bMin = -1; var bMax = -1; var barRows = 0
-            val whiteCol = IntArray(img.width)
-            var yy = (lineY - band).coerceAtLeast(0)
-            while (yy < (lineY + band).coerceAtMost(img.height - 1)) {
-                val base = yy * pl.rowStride
-                for (x in 60 until img.width) {
-                    val o = base + x * ps
-                    val r = buf.get(o).toInt() and 255; val g = buf.get(o + 1).toInt() and 255; val bb = buf.get(o + 2).toInt() and 255
-                    if (isWhite(r, g, bb)) whiteCol[x]++
+            if (!ocrBusy && now0 - lastOcr > 500) { lastOcr = now0; runOcr(img) }
+            val pl = img.planes[0]; val buf = pl.buffer; val ps = pl.pixelStride; val W = img.width
+            val k = img.height / 2712f
+            // Balken suchen: bekannt → nur Umgebung prüfen, unbekannt → ganzes Bild, aber höchstens alle 250 ms
+            var rows = 0; var low = -1
+            val fMin = IntArray(img.height); val fMax = IntArray(img.height)
+            fun scan(from: Int, to: Int, step: Int) {
+                var y = from.coerceAtLeast(0)
+                while (y < to.coerceAtMost(img.height - 1)) {
+                    val f = barInRow(buf, y * pl.rowStride, ps, W)
+                    if (f >= 0) { fMin[y] = f shr 16; fMax[y] = f and 0xFFFF; rows++; low = y } else fMax[y] = -1
+                    y += step
                 }
-                // x4-Feld nur, wenn die ganze Farbfolge gelb-grün-blau-grün-gelb in der Zeile liegt
-                val f = barInRow(buf, base, ps, img.width)
-                if (f >= 0) {
-                    val s0 = f shr 16; val e0 = f and 0xFFFF
-                    bMin = if (bMin < 0) s0 else minOf(bMin, s0); bMax = maxOf(bMax, e0); barRows++
-                }
-                yy += 2
             }
-            if (barRows < 2) bMin = -1
-            // Zeiger nur innerhalb des Balkens suchen (weiße Schrift drumherum zählt nicht)
-            if (bMin >= 0) {
-                val span = (bMax - bMin) * 4
-                for (x in (bMin - span).coerceAtLeast(0)..(bMax + span).coerceAtMost(img.width - 1)) { wSum += x.toLong() * whiteCol[x]; wCnt += whiteCol[x] }
+            if (trackLow >= 0) scan(trackLow - (140 * k).toInt(), trackLow + (40 * k).toInt(), 2)
+            else if (now0 - lastFull > 250) { lastFull = now0; scan((img.height * 0.08f).toInt(), (img.height * 0.92f).toInt(), 4) }
+            var bMin = -1; var bMax = -1; var wSum = 0L; var wCnt = 0
+            if (rows >= 3) {
+                if (trackLow < 0) Diag.log(this, "Multiplikator-Balken gefunden bei y=$low")
+                trackLow = low; trackMiss = 0; barFound = true; lineY = low
+                // x4-Feld aus den untersten Zeilen (dort läuft der Zeiger)
+                val y0 = low - (30 * k).toInt()
+                for (y in y0.coerceAtLeast(0)..low) if (fMax[y] > 0) { bMin = if (bMin < 0) fMin[y] else minOf(bMin, fMin[y]); bMax = maxOf(bMax, fMax[y]) }
+                // Zeiger = weiße Pixel knapp unter/an der Unterkante, nur im Bereich des Balkens
+                val bw = (bMax - bMin).coerceAtLeast(1)
+                val xa = (bMin - 5 * bw).coerceAtLeast(0); val xb = (bMax + 5 * bw).coerceAtMost(W - 1)
+                var y = (low - (40 * k).toInt()).coerceAtLeast(0)
+                while (y < (low + (60 * k).toInt()).coerceAtMost(img.height - 1)) {
+                    val base = y * pl.rowStride
+                    for (x in xa..xb) {
+                        val o = base + x * ps
+                        if ((buf.get(o).toInt() and 255) > 215 && (buf.get(o + 1).toInt() and 255) > 215 && (buf.get(o + 2).toInt() and 255) > 215) { wSum += x; wCnt++ }
+                    }
+                    y += 2
+                }
+            } else if (trackLow >= 0 && ++trackMiss > 6) {
+                Diag.log(this, "Multiplikator-Balken verschwunden"); trackLow = -1; barFound = false
             }
             val now = SystemClock.uptimeMillis()
             if (snapAfter in 1..now) { snapAfter = 0; Diag.snap(this, frameBitmap(img), "nach-tipp") }
@@ -435,11 +440,14 @@ class CaptureService : Service() {
                 if (now - armedAt > 4000 && Diag.every("sieht", 15000)) {
                     val why = when {
                         bMin < 0 && wCnt < 10 -> "weder x4-Feld noch Zeiger"
-                        bMin < 0 -> "kein x4-Feld (blau mit grün daneben)"
+                        bMin < 0 -> "kein x4-Feld"
                         else -> "kein Zeiger (weiß)"
                     }
-                    Diag.log(this, "Messzeile y=$lineY ±$band: $why, weiße Pixel=$wCnt, Balken auto=${barFound}")
-                    Diag.snap(this, frameBitmap(img), "nichts-erkannt"); Reporter.sendSoon(this)
+                    // nur melden, wenn der Knopf da ist (dann MÜSSTE der Balken sichtbar sein)
+                    if (now - btnSeen < 2000) {
+                        Diag.log(this, "Knopf sichtbar, aber $why (Balken y=$trackLow, weiße Pixel=$wCnt)")
+                        Diag.snap(this, frameBitmap(img), "nichts-erkannt"); Reporter.sendSoon(this)
+                    }
                 }
                 return
             }
@@ -491,19 +499,7 @@ class CaptureService : Service() {
             if (m != null && Diag.every("unsicher", 8000))
                 Diag.log(this, "Takt noch unsicher: ${(m.half * 2).toInt()} ms, Streuung ${"%.1f".format(m.rms)} ms (${m.n} Durchgänge)")
 
-            // noch nicht gelernt: Geschwindigkeit aus den letzten Bildern schätzen (Notlösung nach 6 s)
-            hist.addLast(now to mx); while (hist.size > 6) hist.removeFirst()
-            if (now - armedAt < 6000) return
-            if (hist.size < 3 || now - lastTap < 1200 || scheduled) return
-            val (t0, x0) = hist.first()
-            val v = (mx - x0) / (now - t0).coerceAtLeast(1)   // px pro ms
-            val dirV = if (v >= 0) 1 else -1
-            val pred = mx + v * lead(dirV)
-            if (abs(pred - center) < tol) {
-                doTap("Schätzung v=${"%.2f".format(v)} px/ms, Zeiger x=${mx.toInt()} → ${pred.toInt()}, Mitte ${center.toInt()}", dirV, abs(v).toDouble())
-                hist.clear()
-            }
-        } finally { img.close() }
+        } catch (e: IllegalStateException) { /* Aufnahme wurde gerade beendet */ } finally { runCatching { img.close() } }
     }
 
     // Sucht den Knopf "kostenlos multiplizieren" per Texterkennung und setzt das Tippziel darauf
@@ -516,7 +512,10 @@ class CaptureService : Service() {
         ocr.process(InputImage.fromBitmap(small, 0)).addOnSuccessListener { t ->
             for (b in t.textBlocks) for (l in b.lines) {
                 val s = l.text.lowercase()
-                if ("kostenlos" in s || "multiplizier" in s) {   // nicht "Multiplikatoren"!
+                val letters = s.filter { it.isLetter() }
+                // der echte Knopf: kurz, "kostenlos" + "multipliz…" (nicht "Multiplikatoren", nicht unser eigener Status-Text)
+                val isBtn = letters.length <= 26 && ("kostenlos" in letters && "multipliz" in letters || letters == "kostenlos" || letters == "multiplizieren")
+                if (isBtn && (l.boundingBox?.exactCenterY() ?: 0f) * 2 > h * 0.2f) {
                     val r = l.boundingBox ?: continue
                     tapX = r.exactCenterX() * 2; tapY = r.exactCenterY() * 2; btnSeen = SystemClock.uptimeMillis()
                     if (Diag.every("knopf-ok", 30000)) Diag.log(this@CaptureService, "Knopf erkannt: '${l.text}' bei ${tapX.toInt()},${tapY.toInt()}")
@@ -542,7 +541,7 @@ class CaptureService : Service() {
         val center = (tapMin + tapMax) / 2f
         val hit = stopX >= tapMin && stopX <= tapMax
         val e = prefs.edit()
-        if (hit) e.putInt("hit", prefs.getInt("hit", 0) + 1) else e.putInt("miss", prefs.getInt("miss", 0) + 1)
+        if (hit) e.putInt("hit2", prefs.getInt("hit2", 0) + 1) else e.putInt("miss2", prefs.getInt("miss2", 0) + 1)
         // Abstand in Bewegungsrichtung: + = zu spät getippt (Zeiger schon drüber), − = zu früh
         val errPx = (stopX - center) * tapDir
         var info = "Ergebnis: ${if (hit) "x4 ✓" else "DANEBEN"} – Zeiger steht bei x=${stopX.toInt()}, Mitte ${center.toInt()}, Abstand ${errPx.toInt()} px"
@@ -551,9 +550,9 @@ class CaptureService : Service() {
             // auch bei Treffern leicht Richtung Mitte nachziehen, bei Fehlern stärker
             val step = (errMs * if (hit) 0.3f else 0.7f).toDouble().coerceIn(-60.0, 60.0)
             if (abs(step) >= 1) {
-                if (tapDir > 0) leadR = (leadR + step).coerceIn(0.0, 300.0) else leadL = (leadL + step).coerceIn(0.0, 300.0)
+                if (tapDir > 0) leadR = (leadR + step).coerceIn(0.0, 500.0) else leadL = (leadL + step).coerceIn(0.0, 500.0)
                 leadMs = ((leadR + leadL) / 2).toLong()
-                e.putFloat("leadR", leadR.toFloat()).putFloat("leadL", leadL.toFloat()).putLong("leadMs", leadMs)
+                e.putFloat("leadR2", leadR.toFloat()).putFloat("leadL2", leadL.toFloat()).putLong("leadMs", leadMs)
                 info += " → Vorlauf ${if (tapDir > 0) "→" else "←"} ${if (step > 0) "+" else ""}${step.toInt()} (→ ${leadR.toInt()} / ← ${leadL.toInt()} ms)"
                 Handler(Looper.getMainLooper()).post { msView?.text = "${leadMs} ms" }
             }

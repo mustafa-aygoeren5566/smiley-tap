@@ -1,10 +1,10 @@
-plugins { id("com.android.application"); id("org.jetbrains.kotlin.android") }
+﻿plugins { id("com.android.application"); id("org.jetbrains.kotlin.android") }
 android {
     namespace = "de.x4tapper"
     compileSdk = 35
-    defaultConfig { applicationId = "de.x4tapper"; minSdk = 26; targetSdk = 35; versionCode = 11; versionName = "11.0" }
+    defaultConfig { applicationId = "de.x4tapper"; minSdk = 26; targetSdk = 35; versionCode = 12; versionName = "12.0" }
     buildFeatures { buildConfig = true }
-    // Schlüssel für die Fehlerberichte: liegt nur lokal in berichte.key (nicht im Repo)
+    // SchlÃ¼ssel fÃ¼r die Fehlerberichte: liegt nur lokal in berichte.key (nicht im Repo)
     val berichtKey = rootProject.file("berichte.key").let { if (it.exists()) it.readText().trim() else "" }
     defaultConfig { buildConfigField("String", "BERICHT_KEY", "\"$berichtKey\"") }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
