@@ -51,7 +51,10 @@ class CaptureService : Service() {
         if (Build.VERSION.SDK_INT >= 29) startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION) else startForeground(1, n)
 
         val m = resources.displayMetrics
-        w = m.widthPixels; h = m.heightPixels; lineY = h / 2
+        // echte Bildschirmgröße inkl. Status- und Navigationsleiste (sonst wird die Aufnahme verzerrt)
+        if (Build.VERSION.SDK_INT >= 30) getSystemService(WindowManager::class.java).maximumWindowMetrics.bounds.let { w = it.width(); h = it.height() }
+        else { val r = android.util.DisplayMetrics(); @Suppress("DEPRECATION") getSystemService(WindowManager::class.java).defaultDisplay.getRealMetrics(r); w = r.widthPixels; h = r.heightPixels }
+        lineY = h / 2
         val data: Intent = if (Build.VERSION.SDK_INT >= 33) i.getParcelableExtra("data", Intent::class.java)!! else @Suppress("DEPRECATION") i.getParcelableExtra("data")!!
         mp = getSystemService(MediaProjectionManager::class.java).getMediaProjection(i.getIntExtra("code", 0), data)
         mp!!.registerCallback(object : MediaProjection.Callback() { override fun onStop() { stopSelf() } }, Handler(Looper.getMainLooper()))
@@ -69,7 +72,16 @@ class CaptureService : Service() {
         WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT,
         WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
         WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
-        PixelFormat.TRANSLUCENT).apply { gravity = Gravity.TOP or Gravity.START; this.x = x; this.y = y }
+        PixelFormat.TRANSLUCENT).apply {
+        gravity = Gravity.TOP or Gravity.START; this.x = x; this.y = y
+        flags = flags or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+        if (Build.VERSION.SDK_INT >= 28) layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+    }
+
+    // Overlay-Fenster können trotzdem unter der Statusleiste beginnen: Versatz messen
+    @Volatile private var offY = 0
+    private fun gripY() = lineY - offY - gripBig.height.coerceAtLeast(1) / 2
+    private fun placeGrip() { gbp.y = gripY(); runCatching { wm.updateViewLayout(gripBig, gbp) } }
 
     private lateinit var gripBig: LinearLayout; private lateinit var gbp: WindowManager.LayoutParams
     private lateinit var status: TextView; private lateinit var tog: TextView
@@ -95,16 +107,21 @@ class CaptureService : Service() {
                 setPadding(dp(6), dp(2), dp(8), dp(2))
             }
             gripBig = LinearLayout(this@CaptureService).apply { addView(grip); setPadding(0, dp(10), dp(14), dp(10)); gravity = Gravity.CENTER_VERTICAL }
-            gbp = lp(0, lineY - 36)
+            gbp = lp(0, lineY - 60)
             var dy = 0f; var sy = 0
             gripBig.setOnTouchListener { _, e ->
                 when (e.action) {
                     MotionEvent.ACTION_DOWN -> { dy = e.rawY; sy = gbp.y; manualAt = SystemClock.uptimeMillis() }
-                    MotionEvent.ACTION_MOVE -> { gbp.y = sy + (e.rawY - dy).toInt(); lineY = gbp.y + 36; manualAt = SystemClock.uptimeMillis(); wm.updateViewLayout(gripBig, gbp) }
+                    MotionEvent.ACTION_MOVE -> { gbp.y = sy + (e.rawY - dy).toInt(); lineY = gbp.y + offY + gripBig.height / 2; manualAt = SystemClock.uptimeMillis(); wm.updateViewLayout(gripBig, gbp) }
                 }
                 true
             }
             wm.addView(gripBig, gbp); views += gripBig
+            gripBig.post {
+                val loc = IntArray(2); gripBig.getLocationOnScreen(loc); offY = loc[1] - gbp.y
+                Diag.log(this@CaptureService, "Overlay-Versatz $offY px, Bildschirm ${w}x$h")
+                placeGrip()
+            }
 
             // Bedienkarte oben links
             val card = LinearLayout(this@CaptureService).apply {
@@ -220,7 +237,7 @@ class CaptureService : Service() {
         val ny = low + (img.height * 0.012f).toInt()   // Band erfasst noch Blau UND den Zeiger darunter
         if (abs(ny - lineY) < 4) return
         lineY = ny
-        Handler(Looper.getMainLooper()).post { gbp.y = lineY - 36; runCatching { wm.updateViewLayout(gripBig, gbp) } }
+        Handler(Looper.getMainLooper()).post { placeGrip() }
     }
 
     private fun onFrame() {
@@ -335,10 +352,11 @@ class CaptureService : Service() {
         ocr.process(InputImage.fromBitmap(small, 0)).addOnSuccessListener { t ->
             for (b in t.textBlocks) for (l in b.lines) {
                 val s = l.text.lowercase()
-                if ("multipli" in s || "kostenlos" in s) {
+                if ("kostenlos" in s || "multiplizier" in s) {   // nicht "Multiplikatoren"!
                     val r = l.boundingBox ?: continue
                     tapX = r.exactCenterX() * 2; tapY = r.exactCenterY() * 2; btnSeen = SystemClock.uptimeMillis()
-                    Handler(Looper.getMainLooper()).post { tp.x = tapX.toInt() - target.width / 2; tp.y = tapY.toInt() - target.height / 2; runCatching { wm.updateViewLayout(target, tp) } }
+                    if (Diag.every("knopf-ok", 30000)) Diag.log(this@CaptureService, "Knopf erkannt: '${l.text}' bei ${tapX.toInt()},${tapY.toInt()}")
+                    Handler(Looper.getMainLooper()).post { tp.x = tapX.toInt() - target.width / 2; tp.y = tapY.toInt() - offY - target.height / 2; runCatching { wm.updateViewLayout(target, tp) } }
                     return@addOnSuccessListener
                 }
             }
