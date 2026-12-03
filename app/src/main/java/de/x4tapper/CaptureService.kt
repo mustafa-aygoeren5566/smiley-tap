@@ -17,6 +17,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import kotlin.math.abs
 import android.graphics.Bitmap
+import android.graphics.drawable.GradientDrawable
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
@@ -33,7 +34,14 @@ class CaptureService : Service() {
     @Volatile private var armed = false
     @Volatile private var tapX = 0f; @Volatile private var tapY = 0f   // Ziel: "kostenlos multiplizieren"
     private lateinit var target: TextView; private lateinit var tp: WindowManager.LayoutParams
-    @Volatile private var leadMs = 70L       // Vorlauf (Eingabeverzögerung)
+    @Volatile private var leadMs = 70L       // Vorlauf (Eingabeverzögerung) – lernt selbst nach
+    private val prefs by lazy { getSharedPreferences("smiley", MODE_PRIVATE) }
+    @Volatile private var fieldOkAt = 0L     // wann an der Griff-Höhe zuletzt x4-Feld + Zeiger gesehen
+    // Auswertung nach einem Tipp: wo bleibt der Zeiger stehen?
+    @Volatile private var evalUntil = 0L
+    private var evalX = -1f; private var evalStable = 0
+    private var tapDir = 0f; private var tapSpeed = 0f; private var tapMin = 0; private var tapMax = 0
+    private var curV = 0f                    // aktuelle Zeigergeschwindigkeit px/ms (geglättet)
     private var lastTap = 0L
     private val hist = ArrayDeque<Pair<Long, Float>>()
     private var w = 0; private var h = 0
@@ -54,7 +62,9 @@ class CaptureService : Service() {
         // echte Bildschirmgröße inkl. Status- und Navigationsleiste (sonst wird die Aufnahme verzerrt)
         if (Build.VERSION.SDK_INT >= 30) getSystemService(WindowManager::class.java).maximumWindowMetrics.bounds.let { w = it.width(); h = it.height() }
         else { val r = android.util.DisplayMetrics(); @Suppress("DEPRECATION") getSystemService(WindowManager::class.java).defaultDisplay.getRealMetrics(r); w = r.widthPixels; h = r.heightPixels }
-        lineY = h / 2
+        lineY = prefs.getInt("lineY", h / 2)
+        leadMs = prefs.getLong("leadMs", 70L)
+        Diag.log(this, "Gemerkt: Griff y=$lineY, Vorlauf ${leadMs} ms, bisher x4 ${prefs.getInt("hit", 0)} / daneben ${prefs.getInt("miss", 0)}")
         val data: Intent = if (Build.VERSION.SDK_INT >= 33) i.getParcelableExtra("data", Intent::class.java)!! else @Suppress("DEPRECATION") i.getParcelableExtra("data")!!
         mp = getSystemService(MediaProjectionManager::class.java).getMediaProjection(i.getIntExtra("code", 0), data)
         mp!!.registerCallback(object : MediaProjection.Callback() { override fun onStop() { stopSelf() } }, Handler(Looper.getMainLooper()))
@@ -84,16 +94,22 @@ class CaptureService : Service() {
     private fun placeGrip() { gbp.y = gripY(); runCatching { wm.updateViewLayout(gripBig, gbp) } }
 
     private lateinit var gripBig: LinearLayout; private lateinit var gbp: WindowManager.LayoutParams
+    private var msView: TextView? = null
     private lateinit var status: TextView; private lateinit var tog: TextView
+
+    private lateinit var bubble: TextView
 
     fun updStatus() {
         if (!::status.isInitialized) return
         val btn = SystemClock.uptimeMillis() - btnSeen < 3000
         val half = learnedHalf()
+        fun chip(ok: Boolean, t: String) = (if (ok) "●" else "○") + " " + t
         status.text = buildString {
-            append(if (barFound) "● Balken" else "○ Balken"); append("   ")
-            append(if (btn) "● Knopf" else "○ Knopf"); append("   ")
-            append(if (half > 0) "● Takt ${half * 2} ms" else if (armed) "◌ lerne…" else "")
+            append(chip(barFound, "Balken")); append("   ")
+            append(chip(btn, "Knopf")); append("   ")
+            append(if (half > 0) chip(true, "Takt") else if (armed) "◌ lerne" else chip(false, "Takt"))
+            val hit = prefs.getInt("hit", 0); val miss = prefs.getInt("miss", 0)
+            if (hit + miss > 0) append("\nx4-Treffer  $hit / ${hit + miss}")
         }
         status.setTextColor(if (barFound && btn) Ui.GREEN else Ui.MUTED)
     }
@@ -101,18 +117,23 @@ class CaptureService : Service() {
     @SuppressLint("ClickableViewAccessibility", "SetTextI18n")
     private fun buildOverlay() {
         with(Ui) {
-            // Griff am linken Rand: Pfeil, der auf die Messzeile zeigt (setzt sich selbst auf den Balken)
-            val grip = label("▶", 18f, PINK, true).apply {
-                background = round(Color.argb(210, 20, 20, 30), dp(10).toFloat(), dp(2), PINK)
-                setPadding(dp(6), dp(2), dp(8), dp(2))
+            val glass = Color.argb(235, 16, 18, 30)
+            val edge = Color.argb(70, 255, 255, 255)
+
+            // ── Messzeilen-Marker: schmale pinke Lasche + feine Linie (setzt sich selbst auf den Balken)
+            gripBig = LinearLayout(this@CaptureService).apply {
+                gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(12), dp(12), dp(12))
+                addView(View(context).apply { background = round(PINK, dp(4).toFloat()) }, LinearLayout.LayoutParams(dp(8), dp(22)))
+                addView(View(context).apply { background = round(Color.argb(170, 255, 64, 120), dp(1).toFloat()) },
+                    LinearLayout.LayoutParams(dp(40), dp(2)))
             }
-            gripBig = LinearLayout(this@CaptureService).apply { addView(grip); setPadding(0, dp(10), dp(14), dp(10)); gravity = Gravity.CENTER_VERTICAL }
             gbp = lp(0, lineY - 60)
             var dy = 0f; var sy = 0
             gripBig.setOnTouchListener { _, e ->
                 when (e.action) {
                     MotionEvent.ACTION_DOWN -> { dy = e.rawY; sy = gbp.y; manualAt = SystemClock.uptimeMillis() }
                     MotionEvent.ACTION_MOVE -> { gbp.y = sy + (e.rawY - dy).toInt(); lineY = gbp.y + offY + gripBig.height / 2; manualAt = SystemClock.uptimeMillis(); wm.updateViewLayout(gripBig, gbp) }
+                    MotionEvent.ACTION_UP -> { prefs.edit().putInt("lineY", lineY).apply(); Diag.log(this@CaptureService, "Griff von Hand auf y=$lineY") }
                 }
                 true
             }
@@ -123,81 +144,92 @@ class CaptureService : Service() {
                 placeGrip()
             }
 
-            // Bedienkarte oben links
-            val card = LinearLayout(this@CaptureService).apply {
-                orientation = LinearLayout.VERTICAL
-                background = round(Color.argb(225, 18, 20, 32), dp(18).toFloat(), dp(1), Color.argb(90, 120, 140, 255))
-                setPadding(dp(12), dp(10), dp(12), dp(10))
+            // ── Bedienfeld: Smiley-Knopf (tippen = auf/zu, ziehen = verschieben) + Inhalt
+            bubble = label("☺", 24f, BG, true).apply {
+                gravity = Gravity.CENTER
+                background = round(GOLD, dp(22).toFloat(), dp(3), Color.argb(255, 60, 64, 88))
             }
+            fun paintBubble() { bubble.background = round(GOLD, dp(22).toFloat(), dp(3), if (armed) GREEN else Color.rgb(60, 64, 88)) }
+
+            val body = LinearLayout(this@CaptureService).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(10), 0, dp(4), 0) }
             val row = LinearLayout(this@CaptureService).apply { gravity = Gravity.CENTER_VERTICAL }
-            val ms = label("${leadMs} ms", 14f, TEXT, true).apply { setPadding(dp(8), 0, dp(8), 0) }
-            fun adj(d: Long) { leadMs = (leadMs + d).coerceIn(0, 300); ms.text = "${leadMs} ms"; Diag.log(this@CaptureService, "Vorlauf ${leadMs} ms") }
-            tog = pill("AUS", round(Color.rgb(60, 64, 88), dp(14).toFloat())) {
+            val offBg = round(Color.rgb(52, 56, 80), dp(12).toFloat())
+            tog = pill("AUS", offBg) {
                 armed = !armed; hist.clear(); crossings.clear(); prevT = 0; armedAt = SystemClock.uptimeMillis()
                 tog.text = if (armed) "AN" else "AUS"
-                tog.background = if (armed) gradient(GREEN, Color.rgb(20, 170, 120), dp(14).toFloat()) else round(Color.rgb(60, 64, 88), dp(14).toFloat())
+                tog.background = if (armed) gradient(GREEN, Color.rgb(20, 170, 120), dp(12).toFloat()) else round(Color.rgb(52, 56, 80), dp(12).toFloat())
                 // bei AN: Ziel klick-durchlässig, damit der Tipp den Knopf darunter trifft
                 tp.flags = if (armed) tp.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
                            else tp.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
-                target.alpha = if (armed) 0.45f else 1f
-                wm.updateViewLayout(target, tp); updStatus()
+                target.alpha = if (armed) 0.5f else 1f
+                wm.updateViewLayout(target, tp); updStatus(); paintBubble()
                 Diag.log(this@CaptureService, if (armed) "AN (Griff y=$lineY, Ziel ${tapX.toInt()},${tapY.toInt()})" else "AUS")
-            }
-            row.addView(tog)
-            row.addView(pill("−", round(Color.rgb(44, 48, 70), dp(14).toFloat())) { adj(-10) }.apply { setPadding(dp(14), dp(10), dp(14), dp(10)) },
-                LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(8) })
-            row.addView(ms)
-            row.addView(pill("+", round(Color.rgb(44, 48, 70), dp(14).toFloat())) { adj(10) }.apply { setPadding(dp(14), dp(10), dp(14), dp(10)) })
-            card.addView(row)
-            status = label("○ Balken   ○ Knopf", 12f, MUTED).apply { setPadding(dp(2), dp(6), 0, 0) }
-            card.addView(status)
+            }.apply { textSize = 14f; setPadding(dp(16), dp(8), dp(16), dp(8)) }
+            row.addView(tog, LinearLayout.LayoutParams(dp(64), -2))
 
-            // Griffleiste: tippen = ein-/ausklappen, ziehen = verschieben (rastet am linken/rechten Rand ein)
-            val handle = label("◀", 16f, TEXT, true).apply {
-                gravity = Gravity.CENTER
-                background = round(Color.argb(225, 18, 20, 32), dp(14).toFloat(), dp(1), Color.argb(90, 120, 140, 255))
-                setPadding(dp(8), dp(14), dp(8), dp(14))
+            // Vorlauf als ein Segment: [ −  70 ms  + ]
+            val seg = LinearLayout(this@CaptureService).apply { gravity = Gravity.CENTER_VERTICAL; background = round(Color.rgb(36, 40, 60), dp(12).toFloat()) }
+            val ms = label("${leadMs} ms", 13f, TEXT, true).apply { gravity = Gravity.CENTER }
+            msView = ms
+            fun adj(d: Long) { leadMs = (leadMs + d).coerceIn(0, 300); ms.text = "${leadMs} ms"; prefs.edit().putLong("leadMs", leadMs).apply(); Diag.log(this@CaptureService, "Vorlauf ${leadMs} ms") }
+            fun segBtn(t: String, d: Long) = label(t, 18f, MUTED, true).apply {
+                gravity = Gravity.CENTER; setPadding(dp(12), dp(4), dp(12), dp(6)); setOnClickListener { adj(d) }
             }
-            val panel = LinearLayout(this@CaptureService).apply { gravity = Gravity.CENTER_VERTICAL }
-            panel.addView(handle); panel.addView(card, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(4) })
-            val pp = lp(0, dp(40))
-            var px0 = 0f; var py0 = 0f; var sx = 0; var sy2 = 0; var moved = false
-            fun look() {
-                val open = card.visibility == View.VISIBLE
+            seg.addView(segBtn("−", -10)); seg.addView(ms, LinearLayout.LayoutParams(dp(54), -2)); seg.addView(segBtn("+", 10))
+            row.addView(seg, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(8) })
+            body.addView(row)
+            status = label("", 11f, MUTED).apply { setPadding(dp(2), dp(6), 0, 0); setLineSpacing(0f, 1.15f) }
+            body.addView(status)
+
+            val panel = LinearLayout(this@CaptureService).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                background = round(glass, dp(28).toFloat(), dp(1), edge)
+                setPadding(dp(6), dp(6), dp(8), dp(6))
+            }
+            val pp = lp(prefs.getInt("panelX", 0), prefs.getInt("panelY", dp(48)))
+            fun arrange() {   // Smiley immer zur Bildschirmkante hin
+                panel.removeAllViews()
                 val right = pp.x > w / 2
-                handle.text = if (open == right) "▶" else "◀"
-                // eingeklappt: Farbe zeigt AN (grün) / AUS
-                handle.setTextColor(if (!open && armed) GREEN else TEXT)
+                if (right) { panel.addView(body); panel.addView(bubble, LinearLayout.LayoutParams(dp(44), dp(44))) }
+                else { panel.addView(bubble, LinearLayout.LayoutParams(dp(44), dp(44))); panel.addView(body) }
+                body.visibility = if (prefs.getBoolean("panelOpen", true)) View.VISIBLE else View.GONE
             }
-            handle.setOnTouchListener { _, e ->
+            fun snap() = panel.post {
+                pp.x = if (pp.x + panel.width / 2 > w / 2) w - panel.width else 0
+                pp.y = pp.y.coerceIn(0, h - panel.height)
+                arrange()
+                panel.post {
+                    if (pp.x > 0) pp.x = w - panel.width
+                    runCatching { wm.updateViewLayout(panel, pp) }
+                    prefs.edit().putInt("panelX", pp.x).putInt("panelY", pp.y).apply()
+                }
+            }
+            var px0 = 0f; var py0 = 0f; var sx = 0; var sy2 = 0; var moved = false
+            bubble.setOnTouchListener { v, e ->
                 when (e.action) {
-                    MotionEvent.ACTION_DOWN -> { px0 = e.rawX; py0 = e.rawY; sx = pp.x; sy2 = pp.y; moved = false }
+                    MotionEvent.ACTION_DOWN -> { px0 = e.rawX; py0 = e.rawY; sx = pp.x; sy2 = pp.y; moved = false; v.animate().scaleX(0.9f).scaleY(0.9f).setDuration(80).start() }
                     MotionEvent.ACTION_MOVE -> {
                         if (abs(e.rawX - px0) + abs(e.rawY - py0) > dp(8)) moved = true
                         if (moved) { pp.x = sx + (e.rawX - px0).toInt(); pp.y = sy2 + (e.rawY - py0).toInt(); wm.updateViewLayout(panel, pp) }
                     }
-                    MotionEvent.ACTION_UP -> {
-                        if (!moved) card.visibility = if (card.visibility == View.VISIBLE) View.GONE else View.VISIBLE
-                        panel.post {
-                            pp.x = if (pp.x + panel.width / 2 > w / 2) w - panel.width else 0   // an den Rand
-                            pp.y = pp.y.coerceIn(0, h - panel.height)
-                            // rechts: Griff außen rechts, Karte links davon
-                            panel.removeAllViews()
-                            if (pp.x > 0) { panel.addView(card); panel.addView(handle, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(4) }) }
-                            else { panel.addView(handle); panel.addView(card, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(4) }) }
-                            panel.post { if (pp.x > 0) pp.x = w - panel.width; wm.updateViewLayout(panel, pp) }
-                            wm.updateViewLayout(panel, pp); look()
-                        }
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                        v.animate().scaleX(1f).scaleY(1f).setDuration(120).start()
+                        if (!moved && e.action == MotionEvent.ACTION_UP)
+                            prefs.edit().putBoolean("panelOpen", body.visibility != View.VISIBLE).apply()
+                        snap()
                     }
                 }
                 true
             }
-            tog.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> look() }
+            arrange()
             wm.addView(panel, pp); views += panel
+            snap(); paintBubble(); updStatus()
 
-            // Ziel: Ring auf dem Knopf "kostenlos multiplizieren" (wird per Texterkennung selbst gesetzt)
-            target = label("◎", 34f, GREEN, true).apply { setPadding(dp(4), 0, dp(4), 0); setShadowLayer(8f, 0f, 0f, Color.BLACK) }
-            tp = lp(w / 2 - 50, h * 3 / 4)
+            // ── Ziel: dünner grüner Ring auf "Kostenlos multiplizieren" (per Texterkennung gesetzt)
+            target = TextView(this@CaptureService).apply {
+                background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.argb(40, 70, 220, 110)); setStroke(dp(3), GREEN) }
+            }
+            tp = lp(w / 2 - 50, h * 3 / 4).apply { width = dp(34); height = dp(34) }
             var tdx = 0f; var tdy = 0f; var tsx = 0; var tsy = 0
             target.setOnTouchListener { _, e ->
                 when (e.action) {
@@ -278,7 +310,8 @@ class CaptureService : Service() {
         if (low < 0) return
         val ny = low + (img.height * 0.012f).toInt()   // Band erfasst noch Blau UND den Zeiger darunter
         if (abs(ny - lineY) < 4) return
-        lineY = ny
+        Diag.log(this, "Griff automatisch: y=$lineY → $ny")
+        lineY = ny; prefs.edit().putInt("lineY", ny).apply()
         Handler(Looper.getMainLooper()).post { placeGrip() }
     }
 
@@ -289,7 +322,7 @@ class CaptureService : Service() {
             val now0 = SystemClock.uptimeMillis()
             if (!ocrBusy && now0 - lastOcr > 600) {
                 lastOcr = now0
-                if (now0 - manualAt > 8000) autoLine(img)
+                if (now0 - manualAt > 8000 && now0 - fieldOkAt > 3000) autoLine(img)   // nur wenn die jetzige Höhe nichts sieht
                 runOcr(img)
             }
             // Band um die Griff-Höhe (Balken ist gebogen), jede 2. Zeile
@@ -332,6 +365,10 @@ class CaptureService : Service() {
             if (snapAfter in 1..now) { snapAfter = 0; Diag.snap(this, frameBitmap(img), "nach-tipp") }
             if (wCnt < 10 || bMin < 0) {
                 hist.clear()
+                if (evalUntil > 0 && now > evalUntil) {   // Zeiger verschwunden: letzte bekannte Position werten
+                    if (evalX >= 0) evaluate(evalX) else Diag.log(this, "Ergebnis unbekannt – Zeiger nach dem Tipp nicht mehr gesehen")
+                    evalUntil = 0
+                }
                 if (now - armedAt > 4000 && Diag.every("sieht", 15000)) {
                     val why = when {
                         bMin < 0 && wCnt < 10 -> "weder x4-Feld noch Zeiger"
@@ -346,11 +383,22 @@ class CaptureService : Service() {
             val mx = wSum.toFloat() / wCnt
             val center = (bMin + bMax) / 2f
             val tol = (bMax - bMin) * 0.3f
+            lastMin = bMin; lastMax = bMax
 
             // Rhythmus lernen: Zeitpunkte merken, an denen der Zeiger die x4-Mitte kreuzt
             if (prevT > 0 && now - prevT < 150 && mx != prevX && (prevX - center) * (mx - center) <= 0) {
                 val tc = prevT + ((center - prevX) / (mx - prevX) * (now - prevT)).toLong()
                 crossings.addLast(tc); while (crossings.size > 6) crossings.removeFirst()
+            }
+            if (prevT > 0 && now - prevT in 1..150) curV = curV * 0.5f + (mx - prevX) / (now - prevT) * 0.5f
+            fieldOkAt = now
+            if (evalUntil > 0) {
+                // nach dem Tipp: steht der Zeiger still?
+                evalStable = if (evalX >= 0 && abs(mx - evalX) < 3) evalStable + 1 else 0
+                evalX = mx
+                if (evalStable >= 2 || now > evalUntil) { evaluate(mx); evalUntil = 0 }
+                prevX = mx; prevT = now
+                return
             }
             prevX = mx; prevT = now
             val half = learnedHalf()
@@ -413,6 +461,32 @@ class CaptureService : Service() {
 
     @Volatile private var snapAfter = 0L
 
+    private var lastMin = 0; private var lastMax = 0
+
+    // Wo ist der Zeiger stehen geblieben? Treffer zählen und Vorlauf nachstellen.
+    private fun evaluate(stopX: Float) {
+        val center = (tapMin + tapMax) / 2f
+        val hit = stopX >= tapMin && stopX <= tapMax
+        val e = prefs.edit()
+        if (hit) e.putInt("hit", prefs.getInt("hit", 0) + 1) else e.putInt("miss", prefs.getInt("miss", 0) + 1)
+        // Abstand in Bewegungsrichtung: + = zu spät getippt (Zeiger schon drüber), − = zu früh
+        val errPx = (stopX - center) * tapDir
+        var info = "Ergebnis: ${if (hit) "x4 ✓" else "DANEBEN"} – Zeiger steht bei x=${stopX.toInt()}, Mitte ${center.toInt()}, Abstand ${errPx.toInt()} px"
+        if (tapSpeed > 0.05f) {
+            val errMs = errPx / tapSpeed
+            // auch bei Treffern leicht Richtung Mitte nachziehen, bei Fehlern stärker
+            val step = (errMs * if (hit) 0.3f else 0.7f).toLong().coerceIn(-60, 60)
+            if (step != 0L) {
+                leadMs = (leadMs + step).coerceIn(0, 300); e.putLong("leadMs", leadMs)
+                info += " → Vorlauf ${if (step > 0) "+" else ""}$step = ${leadMs} ms"
+                Handler(Looper.getMainLooper()).post { msView?.text = "${leadMs} ms" }
+            }
+        }
+        e.apply()
+        Diag.log(this, info)
+        Handler(Looper.getMainLooper()).post { updStatus() }
+    }
+
     private fun doTap(info: String) {
         val ts = TapService.inst
         lastTap = SystemClock.uptimeMillis()
@@ -420,6 +494,9 @@ class CaptureService : Service() {
         ts.tap(tapX, tapY)
         Diag.log(this, "Tipp bei ${tapX.toInt()},${tapY.toInt()} – $info, Vorlauf ${leadMs} ms")
         snapAfter = lastTap + 300   // Bild kurz danach: wo ist der Zeiger stehen geblieben?
+        tapDir = if (curV >= 0) 1f else -1f; tapSpeed = abs(curV)
+        tapMin = lastMin; tapMax = lastMax
+        evalX = -1f; evalStable = 0; evalUntil = lastTap + 900
     }
 
     private fun frameBitmap(img: android.media.Image): Bitmap {
