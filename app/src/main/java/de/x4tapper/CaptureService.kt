@@ -96,7 +96,7 @@ class CaptureService : Service() {
 
     private lateinit var gripBig: LinearLayout; private lateinit var gbp: WindowManager.LayoutParams
     private var msView: TextView? = null
-    private lateinit var status: TextView; private lateinit var tog: TextView
+    private lateinit var status: TrefferView; private lateinit var tog: TextView
 
     private lateinit var bubble: SmileyView
 
@@ -150,13 +150,11 @@ class CaptureService : Service() {
             if (b.text != t) b.text = t
             b.background = Ui.round(Color.argb(225, 14, 15, 26), b.height / 2f + 1, (1.5f * resources.displayMetrics.density).toInt(), Color.argb(170, Color.red(c), Color.green(c), Color.blue(c)))
             b.setTextColor(Ui.TEXT)
-            val dot = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(c); val d = (8 * resources.displayMetrics.density).toInt(); setSize(d, d) }
-            b.setCompoundDrawablesWithIntrinsicBounds(dot, null, null, null); b.compoundDrawablePadding = (8 * resources.displayMetrics.density).toInt()
+
         }
         if (!::status.isInitialized) return
         val hit = prefs.getInt("hit2", 0); val miss = prefs.getInt("miss2", 0)
-        status.text = if (hit + miss > 0) "x4-Treffer  $hit / ${hit + miss}" else "noch keine Tipps"
-        status.setTextColor(Ui.MUTED)
+        status.setze(hit, hit + miss)
     }
 
     private fun postStatus() {
@@ -199,39 +197,62 @@ class CaptureService : Service() {
             bubble = SmileyView(this@CaptureService)
             fun paintBubble() { bubble.armed = armed }
 
-            val body = LinearLayout(this@CaptureService).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(10), 0, dp(4), 0) }
+            val body = LinearLayout(this@CaptureService).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(10), dp(2), dp(6), dp(2)) }
             val row = LinearLayout(this@CaptureService).apply { gravity = Gravity.CENTER_VERTICAL }
             val offBg = round(Color.argb(20, 255, 255, 255), dp(14).toFloat(), dp(1), STROKE)
-            tog = pill("AUS", offBg) {
+            // eigene Icons: Play (AN) / Stop (AUS)
+            fun icon(play: Boolean, shift: Float = 0f) = object : android.graphics.drawable.Drawable() {
+                val pt = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; strokeJoin = android.graphics.Paint.Join.ROUND; strokeWidth = dp(1).toFloat(); style = android.graphics.Paint.Style.FILL_AND_STROKE }
+                override fun draw(cv: android.graphics.Canvas) {
+                    cv.save(); cv.translate(0f, shift)
+                    val r = bounds; val w = r.width().toFloat(); val h = r.height().toFloat()
+                    if (play) cv.drawPath(android.graphics.Path().apply { moveTo(r.left + w * 0.12f, r.top + h * 0.06f); lineTo(r.left + w * 0.96f, r.top + h * 0.5f); lineTo(r.left + w * 0.12f, r.top + h * 0.94f); close() }, pt)
+                    else cv.drawRoundRect(r.left + w * 0.06f, r.top + h * 0.06f, r.left + w * 0.94f, r.top + h * 0.94f, w * 0.14f, w * 0.14f, pt)
+                    cv.restore()
+                }
+                override fun setAlpha(a: Int) {}; override fun setColorFilter(f: android.graphics.ColorFilter?) {}
+                @Deprecated("") override fun getOpacity() = android.graphics.PixelFormat.TRANSLUCENT
+            }.apply { setBounds(0, 0, dp(12), dp(12)) }
+            val RED = Color.rgb(240, 70, 80)
+            fun togBg(on: Boolean) = if (on) gradient(GREEN, Color.rgb(20, 170, 120), dp(14).toFloat()) else gradient(RED, Color.rgb(200, 40, 70), dp(14).toFloat())
+            // Icon genau so hoch wie die Großbuchstaben, unten auf der Grundlinie -> sitzt mittig zum Text
+            fun togText(on: Boolean) = android.text.SpannableString(if (on) "x  AN" else "x  AUS").apply {
+                val cap = android.graphics.Rect().also { tog.paint.getTextBounds("A", 0, 1, it) }.height()
+                setSpan(android.text.style.ImageSpan(run { val g = if (on) (cap * 1.2f).toInt() else cap; icon(on, (g - cap) / 2f).apply { setBounds(0, 0, g, g) } }, android.text.style.DynamicDrawableSpan.ALIGN_BASELINE), 0, 1, 0)
+            }
+            tog = pill("", togBg(false)) {
                 armed = !armed; hist.clear(); rhythm.clear(); curModel = null; prevT = 0; armedAt = SystemClock.uptimeMillis()
-                tog.text = if (armed) "AN" else "AUS"
-                tog.background = if (armed) gradient(GREEN, Color.rgb(20, 170, 120), dp(14).toFloat()) else round(Color.argb(20, 255, 255, 255), dp(14).toFloat(), dp(1), STROKE)
+                tog.text = togText(armed)
+                tog.background = togBg(armed)
                 // bei AN: Ziel klick-durchlässig, damit der Tipp den Knopf darunter trifft
                 tp.flags = if (armed) tp.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
                            else tp.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
                 target.alpha = if (armed) 0.5f else 1f
                 wm.updateViewLayout(target, tp); updStatus(); paintBubble()
                 Diag.log(this@CaptureService, if (armed) "AN (Griff y=$lineY, Ziel ${tapX.toInt()},${tapY.toInt()})" else "AUS")
-            }.apply { textSize = 14f; setPadding(dp(16), dp(8), dp(16), dp(8)) }
-            row.addView(tog, LinearLayout.LayoutParams(dp(64), -2))
+            }.apply { textSize = 13f; letterSpacing = 0.06f; setPadding(dp(14), 0, dp(14), 0); gravity = Gravity.CENTER }
+            tog.text = togText(false)
+            status = TrefferView(this@CaptureService)
+            body.addView(status, LinearLayout.LayoutParams(dp(210), -2).apply { bottomMargin = dp(6) })
+            row.addView(tog, LinearLayout.LayoutParams(0, dp(38), 1f))
 
             // Vorlauf als ein Segment: [ −  70 ms  + ]
             val seg = LinearLayout(this@CaptureService).apply { gravity = Gravity.CENTER_VERTICAL; background = round(Color.argb(14, 255, 255, 255), dp(14).toFloat(), dp(1), STROKE) }
             val ms = label("${leadMs} ms", 13f, TEXT, true).apply { gravity = Gravity.CENTER }
             msView = ms
             fun adj(d: Long) { leadMs = (leadMs + d).coerceIn(0, 500); leadR = (leadR + d).coerceIn(0.0, 500.0); leadL = (leadL + d).coerceIn(0.0, 500.0); ms.text = "${leadMs} ms"; prefs.edit().putLong("leadMs", leadMs).putFloat("leadR2", leadR.toFloat()).putFloat("leadL2", leadL.toFloat()).apply(); Diag.log(this@CaptureService, "Vorlauf ${leadMs} ms") }
-            fun segBtn(t: String, d: Long) = label(t, 18f, MUTED, true).apply {
-                gravity = Gravity.CENTER; setPadding(dp(12), dp(4), dp(12), dp(6)); setOnClickListener { adj(d) }
+            fun segBtn(t: String, d: Long) = PlusMinus(this@CaptureService, t == "+").apply {
+                isClickable = true; background = round(Color.argb(22, 255, 255, 255), dp(11).toFloat()); setOnClickListener { adj(d) }
             }
-            seg.addView(segBtn("−", -10)); seg.addView(ms, LinearLayout.LayoutParams(dp(54), -2)); seg.addView(segBtn("+", 10))
+            seg.setPadding(dp(4), dp(4), dp(4), dp(4))
+            seg.addView(segBtn("−", -10), LinearLayout.LayoutParams(dp(28), dp(28))); seg.addView(ms, LinearLayout.LayoutParams(dp(58), -2)); seg.addView(segBtn("+", 10), LinearLayout.LayoutParams(dp(28), dp(28)))
             row.addView(seg, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(8) })
-            body.addView(row)
-            status = label("", 11f, MUTED).apply { setPadding(dp(2), dp(6), 0, 0); setLineSpacing(0f, 1.15f) }
-            body.addView(status)
+            body.addView(row, LinearLayout.LayoutParams(dp(210), -2))
 
             val panel = LinearLayout(this@CaptureService).apply {
                 gravity = Gravity.CENTER_VERTICAL
                 background = round(glass, dp(40).toFloat(), dp(1), edge)
+                elevation = dp(10).toFloat()
                 setPadding(dp(5), dp(5), dp(5), dp(5))   // gleichmäßig → eingeklappt ein sauberer Kreis
             }
             val pp = lp(prefs.getInt("panelX", 0), prefs.getInt("panelY", dp(48)))
@@ -242,6 +263,7 @@ class CaptureService : Service() {
                 else { panel.addView(bubble, LinearLayout.LayoutParams(dp(50), dp(50))); panel.addView(body) }
                 val open = prefs.getBoolean("panelOpen", true)
                 body.visibility = if (open) View.VISIBLE else View.GONE
+                panel.background = round(glass, dp(if (open) 30 else 40).toFloat(), dp(1), edge)
                 bubble.open = open; bubble.onRight = right
             }
             fun snap() = panel.post {
@@ -276,7 +298,7 @@ class CaptureService : Service() {
             snap(); paintBubble()
 
             banner = label("", 13f, TEXT, true).apply {
-                gravity = Gravity.CENTER; setPadding(dp(14), dp(7), dp(16), dp(7)); elevation = dp(6).toFloat()
+                gravity = Gravity.CENTER; setPadding(dp(16), dp(7), dp(16), dp(7)); elevation = dp(6).toFloat()
             }
             wm.addView(banner, lp(0, dp(34)).apply {
                 gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL

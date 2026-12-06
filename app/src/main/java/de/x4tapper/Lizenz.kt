@@ -39,6 +39,8 @@ object Lizenz {
     fun aktiviert(c: Context) = p(c).getLong("akt", 0)
     fun ok(c: Context) = key(c) != null
     fun ausloggen(c: Context) = p(c).edit().remove("key").remove("akt").apply()
+    fun letzter(c: Context) = p(c).getString("letzter", null) ?: key(c)
+    fun merke(c: Context, k: String) = p(c).edit().putString("letzter", k).apply()
     @SuppressLint("HardwareIds")
     fun geraet(c: Context) = Settings.Secure.getString(c.contentResolver, Settings.Secure.ANDROID_ID) ?: "x"
 
@@ -50,7 +52,7 @@ object Lizenz {
         con.outputStream.use { it.write(JSONObject().put("key", key).put("geraet", geraet(c)).toString().toByteArray()) }
         if (con.responseCode == 429) return "Zu viele Versuche – bitte später nochmal."
         val j = JSONObject(con.inputStream.bufferedReader().readText())
-        if (j.optBoolean("ok")) { p(c).edit().putString("key", key).putLong("akt", j.optLong("aktiviert") * 1000).apply(); null }
+        if (j.optBoolean("ok")) { p(c).edit().putString("key", key).putString("letzter", key).putLong("akt", j.optLong("aktiviert") * 1000).apply(); null }
         else when (j.optString("grund")) {
             "vergeben" -> "Dieser Key ist schon auf einem anderen Handy aktiv."
             "gesperrt" -> "Dieser Key wurde gesperrt."
@@ -147,6 +149,7 @@ class LizenzActivity : Activity() {
             }
         })
         hinweis.text = "0 / 12 Ziffern"
+        Lizenz.letzter(this)?.let { feld.setText(it); feld.setSelection(feld.text.length) }   // gespeicherten Key vorausfüllen
         root.addView(LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL; setPadding(dp(16), 0, dp(12), 0)
             background = Ui.round(Color.argb(8, 255, 255, 255), dp(18).toFloat(), dp(2), Color.argb(200, 124, 92, 255))
@@ -165,6 +168,7 @@ class LizenzActivity : Activity() {
             val z = ziffern()
             if (z.length < 12) { fehler.text = "Bitte alle 12 Ziffern eingeben."; fehler.visibility = View.VISIBLE; return@pill }
             val key = Lizenz.PREFIX + z.chunked(4).joinToString("-")
+            Lizenz.merke(this, key)
             btn.isEnabled = false; btn.text = "PRÜFE…"; fehler.visibility = View.GONE
             Thread {
                 val r = Lizenz.aktivieren(this, key)
@@ -258,10 +262,10 @@ class Glyph(c: Context, private val art: Int, private val farbe: Int, private va
                 cv.drawPath(Path().apply { moveTo(14f, 4f); lineTo(6f, 4f); quadTo(4f, 4f, 4f, 6f); lineTo(4f, 18f); quadTo(4f, 20f, 6f, 20f); lineTo(14f, 20f) }, p)
                 cv.drawLine(10f, 12f, 21f, 12f, p); cv.drawPath(Path().apply { moveTo(17f, 8f); lineTo(21f, 12f); lineTo(17f, 16f) }, p)
             }
-            DISCORD -> {
+            DISCORD -> {   // Discord-Controller-Symbol
                 p.style = Paint.Style.FILL
-                cv.drawRoundRect(RectF(2.5f, 6f, 21.5f, 18.5f), 7f, 7f, p)
-                p.color = Color.rgb(88, 101, 242); cv.drawOval(RectF(7f, 10.5f, 10f, 14.5f), p); cv.drawOval(RectF(14f, 10.5f, 17f, 14.5f), p)
+                cv.drawPath(androidx.core.graphics.PathParser.createPathFromPathData(
+                    "M19.3 5.3A17 17 0 0 0 15 4l-.5 1a15.6 15.6 0 0 0-5 0L9 4a17 17 0 0 0-4.3 1.3C2 9.4 1.2 13.4 1.6 17.3A17 17 0 0 0 6.9 20l1-1.7a11 11 0 0 1-1.7-.8l.4-.3a12 12 0 0 0 10.8 0l.4.3-1.7.8 1 1.7a17 17 0 0 0 5.3-2.7c.5-4.5-.8-8.5-3.1-12zM8.5 14.9c-1 0-1.9-1-1.9-2.1s.8-2.1 1.9-2.1 1.9 1 1.9 2.1-.8 2.1-1.9 2.1zm7 0c-1 0-1.9-1-1.9-2.1s.8-2.1 1.9-2.1 1.9 1 1.9 2.1-.8 2.1-1.9 2.1z"), p)
             }
         }
     }
