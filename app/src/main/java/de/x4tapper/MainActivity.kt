@@ -24,6 +24,8 @@ class MainActivity : Activity() {
 
     override fun onCreate(s: Bundle?) {
         super.onCreate(s)
+        if (!Lizenz.ok(this)) { startActivity(Intent(this, LizenzActivity::class.java)); finish(); return }
+        Lizenz.nachpruefen(this)
         Diag.installCrashHandler(this)
         Reporter.sendSoon(this, 2000)   // z. B. Absturz vom letzten Mal
         window.statusBarColor = Color.rgb(24, 20, 50); window.navigationBarColor = Ui.BG
