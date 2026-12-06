@@ -16,6 +16,7 @@ import de.x4tapper.Ui.cardBg
 import de.x4tapper.Ui.dp
 import de.x4tapper.Ui.label
 import de.x4tapper.Ui.pill
+import de.x4tapper.Ui.sicherRand
 import de.x4tapper.Ui.spacer
 
 class MainActivity : Activity() {
@@ -38,7 +39,7 @@ class MainActivity : Activity() {
             setGradientCenter(0.5f, 0.12f)
             colors = intArrayOf(Color.rgb(40, 30, 90), Ui.BG)
         }
-        setContentView(ScrollView(this).apply { background = glow; isVerticalScrollBarEnabled = false; addView(root) })
+        setContentView(ScrollView(this).apply { background = glow; isVerticalScrollBarEnabled = false; addView(root) }); root.sicherRand()
         val ver = packageManager.getPackageInfo(packageName, 0).versionName
 
         // Obere Leiste

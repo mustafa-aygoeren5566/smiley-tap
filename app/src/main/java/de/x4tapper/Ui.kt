@@ -58,5 +58,19 @@ object Ui {
         cornerRadius = dp(radius).toFloat(); setStroke(dp(1), STROKE)
     }
 
+    // Platz für Status- und Navigationsleiste (Android 15 zeichnet randlos)
+    fun View.sicherRand() {
+        val l = paddingLeft; val t = paddingTop; val r = paddingRight; val b = paddingBottom
+        setOnApplyWindowInsetsListener { v, i ->
+            val oben: Int; val unten: Int
+            if (android.os.Build.VERSION.SDK_INT >= 30) {
+                val s = i.getInsets(android.view.WindowInsets.Type.systemBars() or android.view.WindowInsets.Type.displayCutout())
+                oben = s.top; unten = s.bottom
+            } else { @Suppress("DEPRECATION") run { oben = i.systemWindowInsetTop; unten = i.systemWindowInsetBottom } }
+            v.setPadding(l, t + oben, r, b + unten); i
+        }
+        requestApplyInsets()
+    }
+
     fun Context.spacer(h: Int) = View(this).apply { minimumHeight = dp(h) }
 }

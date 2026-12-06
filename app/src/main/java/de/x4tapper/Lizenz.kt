@@ -23,6 +23,7 @@ import de.x4tapper.Ui.cardBg
 import de.x4tapper.Ui.dp
 import de.x4tapper.Ui.label
 import de.x4tapper.Ui.pill
+import de.x4tapper.Ui.sicherRand
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
@@ -93,7 +94,7 @@ class LizenzActivity : Activity() {
                 addView(label(if (gesperrt) " GESPERRT" else " AKTIV", 10f, c, true).apply { letterSpacing = 0.1f })
             })
         })
-        setContentView(root)
+        setContentView(root); root.sicherRand()
         return root
     }
 
