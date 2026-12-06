@@ -54,8 +54,8 @@ class CaptureService : Service() {
 
     override fun onStartCommand(i: Intent, f: Int, id: Int): Int {
         val nm = getSystemService(NotificationManager::class.java)
-        nm.createNotificationChannel(NotificationChannel("c", "Smiley Tap", NotificationManager.IMPORTANCE_LOW))
-        val n = Notification.Builder(this, "c").setContentTitle("Smiley Tap läuft").setSmallIcon(android.R.drawable.ic_media_play).build()
+        nm.createNotificationChannel(NotificationChannel("c", "Gamebooster Tap", NotificationManager.IMPORTANCE_LOW))
+        val n = Notification.Builder(this, "c").setContentTitle("Gamebooster Tap läuft").setSmallIcon(android.R.drawable.ic_media_play).build()
         if (Build.VERSION.SDK_INT >= 29) startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION) else startForeground(1, n)
 
         val m = resources.displayMetrics

@@ -2,7 +2,7 @@
 android {
     namespace = "de.x4tapper"
     compileSdk = 35
-    defaultConfig { applicationId = "de.x4tapper"; minSdk = 26; targetSdk = 35; versionCode = 16; versionName = "16.0" }
+    defaultConfig { applicationId = "de.x4tapper"; minSdk = 26; targetSdk = 35; versionCode = 17; versionName = "17.0" }
     buildFeatures { buildConfig = true }
     // SchlÃ¼ssel fÃ¼r die Fehlerberichte: liegt nur lokal in berichte.key (nicht im Repo)
     val berichtKey = rootProject.file("berichte.key").let { if (it.exists()) it.readText().trim() else "" }

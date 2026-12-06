@@ -13,6 +13,7 @@ class SmileyView(c: Context) : View(c) {
     var armed = false; set(v) { field = v; invalidate() }
     var open = true; set(v) { field = v; invalidate() }
     var onRight = false; set(v) { field = v; invalidate() }
+    var showArrow = true; set(v) { field = v; invalidate() }
 
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
     private val ink = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(28, 31, 48) }
@@ -44,6 +45,7 @@ class SmileyView(c: Context) : View(c) {
         cv.drawArc(RectF(cx - f * sw, cy - f * 0.25f, cx + f * sw, cy + f * 0.55f), 25f, 130f, false, line)
 
         // Pfeil-Plakette außen: zeigt Auf-/Zuklapp-Richtung
+        if (!showArrow) return
         val pr = s * 0.16f
         val px = if (onRight) cx - r * 0.78f else cx + r * 0.78f
         val py = cy + r * 0.78f

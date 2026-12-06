@@ -26,76 +26,115 @@ class MainActivity : Activity() {
         super.onCreate(s)
         Diag.installCrashHandler(this)
         Reporter.sendSoon(this, 2000)   // z. B. Absturz vom letzten Mal
-        window.statusBarColor = Ui.BG; window.navigationBarColor = Ui.BG
+        window.statusBarColor = Color.rgb(24, 20, 50); window.navigationBarColor = Ui.BG
         if (android.os.Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf("android.permission.POST_NOTIFICATIONS"), 1)
 
-        root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(28), dp(20), dp(28)) }
-        setContentView(ScrollView(this).apply { setBackgroundColor(Ui.BG); addView(root) })
+        root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(16), dp(20), dp(36)) }
+        val glow = android.graphics.drawable.GradientDrawable().apply {
+            gradientType = android.graphics.drawable.GradientDrawable.RADIAL_GRADIENT
+            gradientRadius = resources.displayMetrics.widthPixels * 0.9f
+            setGradientCenter(0.5f, 0.12f)
+            colors = intArrayOf(Color.rgb(40, 30, 90), Ui.BG)
+        }
+        setContentView(ScrollView(this).apply { background = glow; isVerticalScrollBarEnabled = false; addView(root) })
+        val ver = packageManager.getPackageInfo(packageName, 0).versionName
 
-        // Kopf: Icon-Kachel + Titel
+        // Obere Leiste
         root.addView(LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL
-            addView(label("☺", 34f, Ui.GOLD, true).apply {
-                gravity = Gravity.CENTER
-                background = Ui.gradient(Ui.BLUE, Ui.VIOLET, dp(20).toFloat())
-                elevation = dp(8).toFloat()
-            }, LinearLayout.LayoutParams(dp(64), dp(64)))
-            addView(LinearLayout(this@MainActivity).apply {
-                orientation = LinearLayout.VERTICAL; setPadding(dp(16), 0, 0, 0)
-                addView(label("Smiley Tap", 28f, Ui.TEXT, true).apply { letterSpacing = -0.01f })
-                addView(label("Trifft x4 beim Multiplikator – automatisch", 13f, Ui.MUTED).apply { setPadding(0, dp(2), 0, 0) })
-            }, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(label("GAMEBOOSTER TAP", 12f, Ui.MUTED, true).apply { letterSpacing = 0.25f }, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(label("v$ver", 11f, Ui.MUTED, true).apply {
+                background = Ui.round(Color.argb(20, 255, 255, 255), dp(10).toFloat(), dp(1), Ui.STROKE); setPadding(dp(10), dp(4), dp(10), dp(4))
+            })
         })
-        root.addView(rainbow(), LinearLayout.LayoutParams(dp(56), dp(4)).apply { topMargin = dp(20); bottomMargin = dp(22) })
 
-        // Einrichtung
-        root.addView(card("Einrichtung") { c ->
+        // Held: leuchtender Smiley
+        root.addView(android.widget.FrameLayout(this).apply {
+            addView(android.view.View(this@MainActivity).apply {
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    shape = android.graphics.drawable.GradientDrawable.OVAL
+                    gradientType = android.graphics.drawable.GradientDrawable.RADIAL_GRADIENT; gradientRadius = dp(110).toFloat()
+                    colors = intArrayOf(Color.argb(130, 60, 110, 255), Color.argb(0, 60, 110, 255))
+                }
+            }, android.widget.FrameLayout.LayoutParams(dp(220), dp(220), Gravity.CENTER))
+            hero = android.widget.ImageView(this@MainActivity).apply {
+                setImageResource(R.drawable.gb_logo); clipToOutline = true
+                outlineProvider = object : android.view.ViewOutlineProvider() {
+                    override fun getOutline(v: android.view.View, o: android.graphics.Outline) { o.setRoundRect(0, 0, v.width, v.height, dp(40).toFloat()) }
+                }
+                elevation = dp(16).toFloat()
+            }
+            addView(hero, android.widget.FrameLayout.LayoutParams(dp(150), dp(150), Gravity.CENTER))
+            hero.animate().scaleX(1.04f).scaleY(1.04f).setDuration(1600).withEndAction(object : Runnable {
+                var up = false
+                override fun run() { val t = if (up) 1.04f else 1f; up = !up; hero.animate().scaleX(t).scaleY(t).setDuration(1600).withEndAction(this).start() }
+            }).start()
+        }, LinearLayout.LayoutParams(-1, dp(220)))
+
+        val hr = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
+        val gruss = when (hr) { in 5..10 -> "Guten Morgen"; in 11..16 -> "Guten Mittag"; else -> "Guten Abend" }
+        root.addView(label(gruss, 30f, Ui.TEXT, true).apply { gravity = Gravity.CENTER }, LinearLayout.LayoutParams(-1, -2))
+        root.addView(label("Gamebooster Tap", 15f, Ui.MUTED, true).apply { gravity = Gravity.CENTER; setPadding(0, dp(4), 0, dp(14)) }, LinearLayout.LayoutParams(-1, -2))
+        root.addView(spacer(24))
+
+        // Start
+        root.addView(pill("▶   STARTEN", Ui.gradient(Ui.BLUE, Ui.VIOLET, dp(30).toFloat())) {
+            Diag.log(this, "Start gedrückt")
+            startActivityForResult(getSystemService(MediaProjectionManager::class.java).createScreenCaptureIntent(), 7)
+        }.apply { textSize = 18f; letterSpacing = 0.1f; elevation = dp(12).toFloat(); setPadding(0, dp(20), 0, dp(20)) }, LinearLayout.LayoutParams(-1, -2))
+        root.addView(pill("■   STOPPEN", Ui.round(Color.argb(16, 255, 255, 255), dp(30).toFloat(), dp(1), Color.argb(60, 255, 255, 255))) {
+            stopService(Intent(this, CaptureService::class.java))
+        }.apply { textSize = 18f; letterSpacing = 0.1f; setPadding(0, dp(20), 0, dp(20)) }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12); bottomMargin = dp(14) })
+        root.addView(spacer(10))
+
+        // Einrichtung (nur sichtbar, solange etwas fehlt)
+        setup = card("Einrichtung") { c ->
             c.addView(step("Über anderen Apps anzeigen", { Settings.canDrawOverlays(this) }) {
                 startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
             })
-            c.addView(step("Bedienungshilfe „Smiley Tap“", { TapService.inst != null }) {
+            c.addView(step("Bedienungshilfe „Gamebooster Tap“", { TapService.inst != null }) {
                 startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
             })
-        })
-        root.addView(spacer(14))
+        }
+        root.addView(setup, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(14) })
 
-        // Start / Stopp
-        root.addView(pill("▶  STARTEN", Ui.gradient(Ui.BLUE, Ui.VIOLET, dp(22).toFloat())) {
-            Diag.log(this, "Start gedrückt")
-            startActivityForResult(getSystemService(MediaProjectionManager::class.java).createScreenCaptureIntent(), 7)
-        }.apply { textSize = 17f; letterSpacing = 0.08f; elevation = dp(10).toFloat(); setPadding(0, dp(18), 0, dp(18)) }, LinearLayout.LayoutParams(-1, -2))
-        root.addView(pill("■  Stopp", Ui.round(Color.TRANSPARENT, dp(22).toFloat(), dp(1), Color.argb(50, 255, 255, 255))) {
-            stopService(Intent(this, CaptureService::class.java))
-        }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
-        root.addView(spacer(14))
-
-        // Anleitung
+        // Anleitung als Zeitleiste
         root.addView(card("So geht's") { c ->
-            listOf(
-                "Spiel bis zum Multiplikator-Balken öffnen.",
-                "Der pinke Pfeil links setzt sich selbst auf den Balken.",
-                "Der grüne Ring springt selbst auf „Kostenlos multiplizieren“.",
-                "AN drücken – ein paar Pendel lang lernt die App den Takt, dann tippt sie.",
-                "Zu früh / zu spät? Mit − / + den Vorlauf ändern."
-            ).forEachIndexed { i, t ->
+            val steps = listOf(
+                Pair("Spiel öffnen", "Bis zum Multiplikator-Balken."),
+                Pair("Balken wird erkannt", "Der pinke Pfeil springt von selbst darauf."),
+                Pair("Knopf wird erkannt", "Der grüne Ring sitzt auf „Kostenlos multiplizieren“."),
+                Pair("AN tippen", "Die App lernt kurz den Takt – dann tippt sie für dich."),
+                Pair("Feinjustieren", "Zu früh oder zu spät? Mit − / + anpassen.")
+            )
+            steps.forEachIndexed { i, (t, d) ->
                 c.addView(LinearLayout(this).apply {
-                    setPadding(0, dp(6), 0, dp(6))
-                    addView(label("${i + 1}", 12f, Color.WHITE, true).apply {
-                        gravity = Gravity.CENTER; background = Ui.gradient(Ui.BLUE, Ui.VIOLET, dp(9).toFloat())
-                    }, LinearLayout.LayoutParams(dp(24), dp(24)))
-                    addView(label(t, 14f, Ui.TEXT).apply { setPadding(dp(14), dp(2), 0, 0); setLineSpacing(0f, 1.15f) })
-                })
+                    gravity = Gravity.CENTER_VERTICAL
+                    background = Ui.round(Color.argb(10, 255, 255, 255), dp(18).toFloat(), dp(1), Ui.STROKE)
+                    setPadding(dp(12), dp(12), dp(14), dp(12))
+                    addView(StepIcon(this@MainActivity, i).apply {
+                        background = Ui.round(Color.rgb(26, 28, 46), dp(14).toFloat(), dp(1), Color.argb(60, 124, 92, 255))
+                    }, LinearLayout.LayoutParams(dp(44), dp(44)))
+                    addView(LinearLayout(this@MainActivity).apply {
+                        orientation = LinearLayout.VERTICAL; setPadding(dp(14), 0, dp(6), 0)
+                        addView(label(t, 15f, Ui.TEXT, true))
+                        addView(label(d, 13f, Ui.MUTED).apply { setPadding(0, dp(2), 0, 0); setLineSpacing(0f, 1.15f) })
+                    }, LinearLayout.LayoutParams(0, -2, 1f))
+                    addView(label("${i + 1}", 12f, Ui.VIOLET, true))
+                }, LinearLayout.LayoutParams(-1, -2).apply { if (i > 0) topMargin = dp(8) })
             }
-        })
-        root.addView(spacer(14))
+        }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(14) })
 
-        // Protokoll
-        root.addView(card("Fehler-Protokoll") { c ->
-            val n = Diag.dir(this).listFiles()?.count { it.name.endsWith(".jpg") } ?: 0
-            c.addView(label("Speichert, was die App sieht und woran es scheitert ($n Bilder).", 13f, Ui.MUTED))
+        // Einstellungen als ruhige Liste
+        val n = Diag.dir(this).listFiles()?.count { it.name.endsWith(".jpg") } ?: 0
+        val settings = card("Einstellungen") { c ->
             c.addView(LinearLayout(this).apply {
-                gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(10), 0, 0)
-                addView(label("Automatisch an den Entwickler senden\n(wird nach 2 Tagen gelöscht)", 13f, Ui.TEXT), LinearLayout.LayoutParams(0, -2, 1f))
+                gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(6), 0, dp(6))
+                addView(LinearLayout(this@MainActivity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    addView(label("Fehlerberichte senden", 15f, Ui.TEXT))
+                    addView(label("Automatisch, nach 2 Tagen gelöscht", 12f, Ui.MUTED))
+                }, LinearLayout.LayoutParams(0, -2, 1f))
                 addView(android.widget.Switch(this@MainActivity).apply {
                     thumbTintList = android.content.res.ColorStateList.valueOf(Color.WHITE)
                     trackTintList = android.content.res.ColorStateList(arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()), intArrayOf(Ui.VIOLET, Color.rgb(60, 64, 90)))
@@ -103,39 +142,47 @@ class MainActivity : Activity() {
                     setOnCheckedChangeListener { _, on -> Reporter.setEnabled(this@MainActivity, on); if (on) Reporter.sendSoon(this@MainActivity, 0) }
                 })
             })
-            c.addView(LinearLayout(this).apply {
-                setPadding(0, dp(10), 0, 0)
-                addView(pill("Teilen", Ui.gradient(Ui.BLUE, Ui.VIOLET, dp(16).toFloat())) { share() }, LinearLayout.LayoutParams(0, -2, 1f))
-                addView(pill("Leeren", Ui.round(Color.argb(18, 255, 255, 255), dp(16).toFloat(), dp(1), Ui.STROKE)) { Diag.clear(this@MainActivity); recreate() },
-                    LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(10) })
-            })
-        })
-        root.addView(spacer(14))
-
-        // Version + Update
-        val upd = card("Version ${packageManager.getPackageInfo(packageName, 0).versionName}") { c ->
-            c.addView(label("Suche nach Updates…", 13f, Ui.MUTED).apply { tag = "u" })
+            c.addView(divider())
+            c.addView(row("Protokoll teilen", "$n Bilder") { share() })
+            c.addView(divider())
+            c.addView(row("Protokoll leeren", "") { Diag.clear(this@MainActivity); recreate() })
+            c.addView(divider())
+            c.addView(row("Version $ver", "Suche…") {}.apply { tag = "urow" })
         }
-        root.addView(upd)
-        checkUpdate(upd)
+        root.addView(settings)
+        checkUpdate(settings)
     }
+
+    private lateinit var hero: android.widget.ImageView
+    private lateinit var setup: LinearLayout
 
     override fun onResume() { super.onResume(); refreshChecks() }
 
-    private fun refreshChecks() = checks.forEach { (v, ok) ->
-        val good = ok(); v.text = if (good) "✓" else "!"
-        v.background = Ui.round(if (good) Ui.GREEN else Ui.PINK, dp(9).toFloat())
+    private fun refreshChecks() {
+        var all = true
+        checks.forEach { (v, ok) ->
+            val good = ok(); all = all && good; v.text = if (good) "✓" else "!"
+            v.background = Ui.round(if (good) Ui.GREEN else Ui.PINK, dp(9).toFloat())
+        }
+        setup.visibility = if (all) android.view.View.GONE else android.view.View.VISIBLE
     }
 
-    private fun rainbow() = android.view.View(this).apply {
-        background = android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.LEFT_RIGHT,
-            intArrayOf(Ui.BLUE, Ui.VIOLET)).apply { cornerRadius = dp(2).toFloat() }
+    private fun divider() = android.view.View(this).apply { setBackgroundColor(Ui.STROKE) }.also {
+        it.layoutParams = LinearLayout.LayoutParams(-1, dp(1)).apply { topMargin = dp(4); bottomMargin = dp(4) }
+    }
+
+    private fun row(t: String, sub: String, onClick: () -> Unit) = LinearLayout(this).apply {
+        gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(10), 0, dp(10)); isClickable = true
+        setOnClickListener { onClick() }
+        addView(label(t, 15f, Ui.TEXT), LinearLayout.LayoutParams(0, -2, 1f))
+        addView(label(sub, 13f, Ui.MUTED).apply { tag = "sub" })
+        addView(label("  ›", 18f, Ui.MUTED))
     }
 
     private fun card(title: String, fill: (LinearLayout) -> Unit) = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
         background = cardBg()
-        setPadding(dp(20), dp(18), dp(20), dp(18))
+        setPadding(dp(20), dp(18), dp(20), dp(14))
         addView(label(title.uppercase(), 11f, Ui.MUTED, true).apply { letterSpacing = 0.18f; setPadding(0, 0, 0, dp(10)) })
         fill(this)
     }
@@ -161,10 +208,10 @@ class MainActivity : Activity() {
     private fun checkUpdate(c: LinearLayout) = Thread {
         val r = Updater.check(this)
         runOnUiThread {
-            val info = c.findViewWithTag<TextView>("u")
-            if (r == null) { info.text = "Du hast die neueste Version."; return@runOnUiThread }
-            info.text = "Neu: ${r.name}\n${r.notes}".trim(); info.setTextColor(Ui.TEXT)
-            val b = pill("⬇  Update installieren", Ui.gradient(Ui.GREEN, Color.rgb(20, 170, 120), dp(14).toFloat())) {}
+            val info = c.findViewWithTag<LinearLayout>("urow").findViewWithTag<TextView>("sub")
+            if (r == null) { info.text = "Aktuell"; return@runOnUiThread }
+            info.text = "Neu: ${r.name}"; info.setTextColor(Ui.GREEN)
+            val b = pill("⬇  Update installieren", Ui.gradient(Ui.GREEN, Color.rgb(20, 170, 120), dp(16).toFloat())) {}
             b.setOnClickListener {
                 b.isEnabled = false
                 Thread {
