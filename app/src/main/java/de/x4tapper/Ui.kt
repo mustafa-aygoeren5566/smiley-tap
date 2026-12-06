@@ -10,8 +10,11 @@ import android.widget.TextView
 
 // Gemeinsames Design: dunkel, runde Ecken, Neon-Akzente
 object Ui {
-    val BG = Color.rgb(14, 16, 26)
-    val CARD = Color.rgb(28, 31, 48)
+    val BG = Color.rgb(10, 11, 20)
+    val CARD = Color.rgb(22, 24, 38)
+    val CARD2 = Color.rgb(30, 33, 52)
+    val STROKE = Color.argb(28, 255, 255, 255)
+    val VIOLET = Color.rgb(124, 92, 255)
     val TEXT = Color.rgb(236, 238, 248)
     val MUTED = Color.rgb(150, 156, 184)
     val BLUE = Color.rgb(46, 140, 255)
@@ -48,6 +51,11 @@ object Ui {
             false
         }
         setOnClickListener { onClick() }
+    }
+
+    // Glas-Karte: leichter Verlauf + feiner Rand
+    fun Context.cardBg(radius: Int = 24) = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(CARD2, CARD)).apply {
+        cornerRadius = dp(radius).toFloat(); setStroke(dp(1), STROKE)
     }
 
     fun Context.spacer(h: Int) = View(this).apply { minimumHeight = dp(h) }

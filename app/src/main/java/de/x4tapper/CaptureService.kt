@@ -148,8 +148,10 @@ class CaptureService : Service() {
         val t = shownText; val c = shownColor
         banner?.let { b ->
             if (b.text != t) b.text = t
-            b.background = Ui.round(Color.argb(235, 16, 18, 30), b.height / 2f + 1, (2 * resources.displayMetrics.density).toInt(), c)
-            b.setTextColor(if (c == Ui.MUTED) Ui.TEXT else c)
+            b.background = Ui.round(Color.argb(225, 14, 15, 26), b.height / 2f + 1, (1.5f * resources.displayMetrics.density).toInt(), Color.argb(170, Color.red(c), Color.green(c), Color.blue(c)))
+            b.setTextColor(Ui.TEXT)
+            val dot = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(c); val d = (8 * resources.displayMetrics.density).toInt(); setSize(d, d) }
+            b.setCompoundDrawablesWithIntrinsicBounds(dot, null, null, null); b.compoundDrawablePadding = (8 * resources.displayMetrics.density).toInt()
         }
         if (!::status.isInitialized) return
         val hit = prefs.getInt("hit2", 0); val miss = prefs.getInt("miss2", 0)
@@ -166,8 +168,8 @@ class CaptureService : Service() {
     @SuppressLint("ClickableViewAccessibility", "SetTextI18n")
     private fun buildOverlay() {
         with(Ui) {
-            val glass = Color.argb(235, 16, 18, 30)
-            val edge = Color.argb(70, 255, 255, 255)
+            val glass = Color.argb(232, 18, 20, 34)
+            val edge = Color.argb(40, 255, 255, 255)
 
             // ── Messzeilen-Marker: schmale pinke Lasche + feine Linie (setzt sich selbst auf den Balken)
             gripBig = LinearLayout(this@CaptureService).apply {
@@ -199,11 +201,11 @@ class CaptureService : Service() {
 
             val body = LinearLayout(this@CaptureService).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(10), 0, dp(4), 0) }
             val row = LinearLayout(this@CaptureService).apply { gravity = Gravity.CENTER_VERTICAL }
-            val offBg = round(Color.rgb(52, 56, 80), dp(12).toFloat())
+            val offBg = round(Color.argb(20, 255, 255, 255), dp(14).toFloat(), dp(1), STROKE)
             tog = pill("AUS", offBg) {
                 armed = !armed; hist.clear(); rhythm.clear(); curModel = null; prevT = 0; armedAt = SystemClock.uptimeMillis()
                 tog.text = if (armed) "AN" else "AUS"
-                tog.background = if (armed) gradient(GREEN, Color.rgb(20, 170, 120), dp(12).toFloat()) else round(Color.rgb(52, 56, 80), dp(12).toFloat())
+                tog.background = if (armed) gradient(GREEN, Color.rgb(20, 170, 120), dp(14).toFloat()) else round(Color.argb(20, 255, 255, 255), dp(14).toFloat(), dp(1), STROKE)
                 // bei AN: Ziel klick-durchlässig, damit der Tipp den Knopf darunter trifft
                 tp.flags = if (armed) tp.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
                            else tp.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
@@ -214,7 +216,7 @@ class CaptureService : Service() {
             row.addView(tog, LinearLayout.LayoutParams(dp(64), -2))
 
             // Vorlauf als ein Segment: [ −  70 ms  + ]
-            val seg = LinearLayout(this@CaptureService).apply { gravity = Gravity.CENTER_VERTICAL; background = round(Color.rgb(36, 40, 60), dp(12).toFloat()) }
+            val seg = LinearLayout(this@CaptureService).apply { gravity = Gravity.CENTER_VERTICAL; background = round(Color.argb(14, 255, 255, 255), dp(14).toFloat(), dp(1), STROKE) }
             val ms = label("${leadMs} ms", 13f, TEXT, true).apply { gravity = Gravity.CENTER }
             msView = ms
             fun adj(d: Long) { leadMs = (leadMs + d).coerceIn(0, 500); leadR = (leadR + d).coerceIn(0.0, 500.0); leadL = (leadL + d).coerceIn(0.0, 500.0); ms.text = "${leadMs} ms"; prefs.edit().putLong("leadMs", leadMs).putFloat("leadR2", leadR.toFloat()).putFloat("leadL2", leadL.toFloat()).apply(); Diag.log(this@CaptureService, "Vorlauf ${leadMs} ms") }
@@ -273,8 +275,8 @@ class CaptureService : Service() {
             wm.addView(panel, pp); views += panel
             snap(); paintBubble()
 
-            banner = label("", 14f, TEXT, true).apply {
-                gravity = Gravity.CENTER; setPadding(dp(16), dp(8), dp(16), dp(8)); setShadowLayer(4f, 0f, 0f, Color.BLACK)
+            banner = label("", 13f, TEXT, true).apply {
+                gravity = Gravity.CENTER; setPadding(dp(14), dp(7), dp(16), dp(7)); elevation = dp(6).toFloat()
             }
             wm.addView(banner, lp(0, dp(34)).apply {
                 gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL

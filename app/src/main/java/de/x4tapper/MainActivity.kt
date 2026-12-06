@@ -12,6 +12,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import androidx.core.content.FileProvider
+import de.x4tapper.Ui.cardBg
 import de.x4tapper.Ui.dp
 import de.x4tapper.Ui.label
 import de.x4tapper.Ui.pill
@@ -31,11 +32,21 @@ class MainActivity : Activity() {
         root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(28), dp(20), dp(28)) }
         setContentView(ScrollView(this).apply { setBackgroundColor(Ui.BG); addView(root) })
 
-        // Kopf
-        root.addView(label("☺ SMILEY", 40f, Ui.GOLD, true).apply { letterSpacing = 0.05f })
-        root.addView(label("TAP", 16f, Ui.TEXT, true).apply { letterSpacing = 0.4f })
-        root.addView(label("Trifft x4 beim Multiplikator – automatisch.", 14f, Ui.MUTED).apply { setPadding(0, dp(6), 0, 0) })
-        root.addView(rainbow(), LinearLayout.LayoutParams(-1, dp(8)).apply { topMargin = dp(16); bottomMargin = dp(20) })
+        // Kopf: Icon-Kachel + Titel
+        root.addView(LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            addView(label("☺", 34f, Ui.GOLD, true).apply {
+                gravity = Gravity.CENTER
+                background = Ui.gradient(Ui.BLUE, Ui.VIOLET, dp(20).toFloat())
+                elevation = dp(8).toFloat()
+            }, LinearLayout.LayoutParams(dp(64), dp(64)))
+            addView(LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.VERTICAL; setPadding(dp(16), 0, 0, 0)
+                addView(label("Smiley Tap", 28f, Ui.TEXT, true).apply { letterSpacing = -0.01f })
+                addView(label("Trifft x4 beim Multiplikator – automatisch", 13f, Ui.MUTED).apply { setPadding(0, dp(2), 0, 0) })
+            }, LinearLayout.LayoutParams(0, -2, 1f))
+        })
+        root.addView(rainbow(), LinearLayout.LayoutParams(dp(56), dp(4)).apply { topMargin = dp(20); bottomMargin = dp(22) })
 
         // Einrichtung
         root.addView(card("Einrichtung") { c ->
@@ -49,11 +60,11 @@ class MainActivity : Activity() {
         root.addView(spacer(14))
 
         // Start / Stopp
-        root.addView(pill("▶  STARTEN", Ui.gradient(Ui.BLUE, Color.rgb(120, 80, 255), dp(18).toFloat())) {
+        root.addView(pill("▶  STARTEN", Ui.gradient(Ui.BLUE, Ui.VIOLET, dp(22).toFloat())) {
             Diag.log(this, "Start gedrückt")
             startActivityForResult(getSystemService(MediaProjectionManager::class.java).createScreenCaptureIntent(), 7)
-        }.apply { textSize = 18f; setPadding(0, dp(16), 0, dp(16)) }, LinearLayout.LayoutParams(-1, -2))
-        root.addView(pill("■  Stopp", Ui.round(Ui.CARD, dp(18).toFloat(), dp(1), Color.rgb(60, 64, 90))) {
+        }.apply { textSize = 17f; letterSpacing = 0.08f; elevation = dp(10).toFloat(); setPadding(0, dp(18), 0, dp(18)) }, LinearLayout.LayoutParams(-1, -2))
+        root.addView(pill("■  Stopp", Ui.round(Color.TRANSPARENT, dp(22).toFloat(), dp(1), Color.argb(50, 255, 255, 255))) {
             stopService(Intent(this, CaptureService::class.java))
         }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
         root.addView(spacer(14))
@@ -69,10 +80,10 @@ class MainActivity : Activity() {
             ).forEachIndexed { i, t ->
                 c.addView(LinearLayout(this).apply {
                     setPadding(0, dp(6), 0, dp(6))
-                    addView(label("${i + 1}", 13f, Ui.BG, true).apply {
-                        gravity = Gravity.CENTER; background = Ui.round(Ui.GOLD, dp(11).toFloat())
-                    }, LinearLayout.LayoutParams(dp(22), dp(22)))
-                    addView(label(t, 14f, Ui.TEXT).apply { setPadding(dp(12), 0, 0, 0) })
+                    addView(label("${i + 1}", 12f, Color.WHITE, true).apply {
+                        gravity = Gravity.CENTER; background = Ui.gradient(Ui.BLUE, Ui.VIOLET, dp(9).toFloat())
+                    }, LinearLayout.LayoutParams(dp(24), dp(24)))
+                    addView(label(t, 14f, Ui.TEXT).apply { setPadding(dp(14), dp(2), 0, 0); setLineSpacing(0f, 1.15f) })
                 })
             }
         })
@@ -86,14 +97,16 @@ class MainActivity : Activity() {
                 gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(10), 0, 0)
                 addView(label("Automatisch an den Entwickler senden\n(wird nach 2 Tagen gelöscht)", 13f, Ui.TEXT), LinearLayout.LayoutParams(0, -2, 1f))
                 addView(android.widget.Switch(this@MainActivity).apply {
+                    thumbTintList = android.content.res.ColorStateList.valueOf(Color.WHITE)
+                    trackTintList = android.content.res.ColorStateList(arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()), intArrayOf(Ui.VIOLET, Color.rgb(60, 64, 90)))
                     isChecked = Reporter.enabled(this@MainActivity)
                     setOnCheckedChangeListener { _, on -> Reporter.setEnabled(this@MainActivity, on); if (on) Reporter.sendSoon(this@MainActivity, 0) }
                 })
             })
             c.addView(LinearLayout(this).apply {
                 setPadding(0, dp(10), 0, 0)
-                addView(pill("Teilen", Ui.round(Ui.BLUE, dp(14).toFloat())) { share() }, LinearLayout.LayoutParams(0, -2, 1f))
-                addView(pill("Leeren", Ui.round(Color.rgb(50, 54, 78), dp(14).toFloat())) { Diag.clear(this@MainActivity); recreate() },
+                addView(pill("Teilen", Ui.gradient(Ui.BLUE, Ui.VIOLET, dp(16).toFloat())) { share() }, LinearLayout.LayoutParams(0, -2, 1f))
+                addView(pill("Leeren", Ui.round(Color.argb(18, 255, 255, 255), dp(16).toFloat(), dp(1), Ui.STROKE)) { Diag.clear(this@MainActivity); recreate() },
                     LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(10) })
             })
         })
@@ -111,19 +124,19 @@ class MainActivity : Activity() {
 
     private fun refreshChecks() = checks.forEach { (v, ok) ->
         val good = ok(); v.text = if (good) "✓" else "!"
-        v.background = Ui.round(if (good) Ui.GREEN else Ui.PINK, dp(13).toFloat())
+        v.background = Ui.round(if (good) Ui.GREEN else Ui.PINK, dp(9).toFloat())
     }
 
     private fun rainbow() = android.view.View(this).apply {
         background = android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.LEFT_RIGHT,
-            intArrayOf(Ui.PINK, Ui.GOLD, Ui.GREEN, Ui.BLUE, Ui.GREEN, Ui.GOLD, Ui.PINK)).apply { cornerRadius = dp(4).toFloat() }
+            intArrayOf(Ui.BLUE, Ui.VIOLET)).apply { cornerRadius = dp(2).toFloat() }
     }
 
     private fun card(title: String, fill: (LinearLayout) -> Unit) = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
-        background = Ui.round(Ui.CARD, dp(20).toFloat())
-        setPadding(dp(18), dp(16), dp(18), dp(16))
-        addView(label(title.uppercase(), 12f, Ui.MUTED, true).apply { letterSpacing = 0.15f; setPadding(0, 0, 0, dp(8)) })
+        background = cardBg()
+        setPadding(dp(20), dp(18), dp(20), dp(18))
+        addView(label(title.uppercase(), 11f, Ui.MUTED, true).apply { letterSpacing = 0.18f; setPadding(0, 0, 0, dp(10)) })
         fill(this)
     }
 
@@ -133,7 +146,7 @@ class MainActivity : Activity() {
         checks += mark to ok
         addView(mark, LinearLayout.LayoutParams(dp(26), dp(26)))
         addView(label(t, 15f, Ui.TEXT).apply { setPadding(dp(12), 0, 0, 0) }, LinearLayout.LayoutParams(0, -2, 1f))
-        addView(pill("Öffnen", Ui.round(Color.rgb(48, 52, 76), dp(12).toFloat())) { open() }.apply {
+        addView(pill("Öffnen", Ui.round(Color.argb(18, 255, 255, 255), dp(14).toFloat(), dp(1), Ui.STROKE)) { open() }.apply {
             textSize = 13f; setPadding(dp(14), dp(8), dp(14), dp(8))
         })
     }
