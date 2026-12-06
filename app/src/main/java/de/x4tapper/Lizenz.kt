@@ -38,6 +38,7 @@ object Lizenz {
     fun key(c: Context) = p(c).getString("key", null)
     fun aktiviert(c: Context) = p(c).getLong("akt", 0)
     fun ok(c: Context) = key(c) != null
+    fun ausloggen(c: Context) = p(c).edit().remove("key").remove("akt").apply()
     @SuppressLint("HardwareIds")
     fun geraet(c: Context) = Settings.Secure.getString(c.contentResolver, Settings.Secure.ANDROID_ID) ?: "x"
 
@@ -218,10 +219,15 @@ class LizenzActivity : Activity() {
                     letterSpacing = 0.2f; setPadding(dp(9), dp(5), dp(9), dp(5)); background = Ui.round(Color.argb(34, 124, 92, 255), dp(8).toFloat())
                 })
             })
-            addView(View(this@LizenzActivity), LinearLayout.LayoutParams(-1, dp(56)))
-            addView(label(Lizenz.key(this@LizenzActivity) ?: "", 17f, Ui.TEXT, true).apply { typeface = Typeface.MONOSPACE; setTypeface(typeface, Typeface.BOLD) })
+            addView(label("LIZENZ-KEY", 10f, Ui.MUTED, true).apply { letterSpacing = 0.2f; setPadding(dp(2), dp(22), 0, dp(8)) })
+            addView(label(Lizenz.key(this@LizenzActivity) ?: "", 15f, Ui.TEXT, true).apply {
+                typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); gravity = Gravity.CENTER; maxLines = 1
+                setAutoSizeTextTypeUniformWithConfiguration(10, 15, 1, android.util.TypedValue.COMPLEX_UNIT_SP)
+                background = Ui.round(Color.argb(60, 0, 0, 0), dp(14).toFloat(), dp(1), Color.argb(24, 255, 255, 255))
+                setPadding(dp(12), dp(14), dp(12), dp(14))
+            }, LinearLayout.LayoutParams(-1, -2))
             addView(LinearLayout(this@LizenzActivity).apply {
-                setPadding(0, dp(8), 0, 0)
+                setPadding(dp(2), dp(12), dp(2), 0)
                 val d = java.text.SimpleDateFormat("dd.MM.yyyy", java.util.Locale.GERMANY).format(java.util.Date(Lizenz.aktiviert(this@LizenzActivity).takeIf { it > 0 } ?: System.currentTimeMillis()))
                 addView(label("AKTIVIERT $d", 11f, Ui.MUTED).apply { letterSpacing = 0.08f }, LinearLayout.LayoutParams(0, -2, 1f))
                 addView(label("1 GERÄT", 11f, Ui.MUTED).apply { letterSpacing = 0.08f })
@@ -236,7 +242,7 @@ class LizenzActivity : Activity() {
 
 // Eigene Linien-Icons (24er-Raster)
 class Glyph(c: Context, private val art: Int, private val farbe: Int, private val strich: Float) : View(c) {
-    companion object { const val SCHLOSS = 0; const val HAKEN = 1; const val BLITZ = 2; const val UNENDLICH = 3; const val DOWNLOAD = 4; const val SCHLUESSEL = 5; const val DISCORD = 6 }
+    companion object { const val SCHLOSS = 0; const val HAKEN = 1; const val BLITZ = 2; const val UNENDLICH = 3; const val DOWNLOAD = 4; const val SCHLUESSEL = 5; const val DISCORD = 6; const val TUER = 7 }
     private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND }
     override fun onDraw(cv: Canvas) {
         val k = minOf(width, height) / 24f; cv.scale(k, k)
@@ -248,6 +254,10 @@ class Glyph(c: Context, private val art: Int, private val farbe: Int, private va
             UNENDLICH -> { cv.drawOval(RectF(2f, 8f, 12f, 16f), p); cv.drawOval(RectF(12f, 8f, 22f, 16f), p) }
             DOWNLOAD -> { cv.drawLine(12f, 3f, 12f, 15f, p); cv.drawPath(Path().apply { moveTo(7f, 10f); lineTo(12f, 15f); lineTo(17f, 10f) }, p); cv.drawLine(4f, 20f, 20f, 20f, p) }
             SCHLUESSEL -> { cv.drawCircle(8f, 15f, 4f, p); cv.drawLine(11f, 12f, 20f, 3f, p); cv.drawLine(17f, 6f, 20f, 9f, p); cv.drawLine(15f, 8f, 17f, 10f, p) }
+            TUER -> {   // Tür mit Pfeil nach rechts raus
+                cv.drawPath(Path().apply { moveTo(14f, 4f); lineTo(6f, 4f); quadTo(4f, 4f, 4f, 6f); lineTo(4f, 18f); quadTo(4f, 20f, 6f, 20f); lineTo(14f, 20f) }, p)
+                cv.drawLine(10f, 12f, 21f, 12f, p); cv.drawPath(Path().apply { moveTo(17f, 8f); lineTo(21f, 12f); lineTo(17f, 16f) }, p)
+            }
             DISCORD -> {
                 p.style = Paint.Style.FILL
                 cv.drawRoundRect(RectF(2.5f, 6f, 21.5f, 18.5f), 7f, 7f, p)

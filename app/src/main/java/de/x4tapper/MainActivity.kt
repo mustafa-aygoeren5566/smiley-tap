@@ -49,6 +49,23 @@ class MainActivity : Activity() {
             addView(label("v$ver", 11f, Ui.MUTED, true).apply {
                 background = Ui.round(Color.argb(20, 255, 255, 255), dp(10).toFloat(), dp(1), Ui.STROKE); setPadding(dp(10), dp(4), dp(10), dp(4))
             })
+            // Ausloggen: zurück zum Lizenz-Bildschirm
+            addView(android.widget.FrameLayout(this@MainActivity).apply {
+                background = Ui.round(Color.argb(20, 255, 255, 255), dp(10).toFloat(), dp(1), Ui.STROKE)
+                addView(Glyph(this@MainActivity, Glyph.TUER, Ui.MUTED, 2.2f), android.widget.FrameLayout.LayoutParams(dp(15), dp(15), Gravity.CENTER))
+                contentDescription = "Ausloggen"; isClickable = true
+                setOnClickListener {
+                    android.app.AlertDialog.Builder(this@MainActivity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                        .setTitle("Ausloggen?")
+                        .setMessage("Du kannst dich mit deinem Key jederzeit wieder einloggen – auf diesem Handy.")
+                        .setNegativeButton("Abbrechen", null)
+                        .setPositiveButton("Ausloggen") { _, _ ->
+                            stopService(Intent(this@MainActivity, CaptureService::class.java))
+                            Lizenz.ausloggen(this@MainActivity)
+                            startActivity(Intent(this@MainActivity, LizenzActivity::class.java)); finish()
+                        }.show()
+                }
+            }, LinearLayout.LayoutParams(dp(30), dp(24)).apply { leftMargin = dp(8) })
         })
 
         // Held: leuchtender Smiley
